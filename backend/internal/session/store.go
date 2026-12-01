@@ -23,15 +23,15 @@ type Session struct {
 
 // Store manages user sessions in memory
 type Store struct {
-	sessions map[string]*Session // sessionID -> Session
-	userSessions map[string]string // userID -> sessionID
-	mu       sync.RWMutex
+	sessions     map[string]*Session // sessionID -> Session
+	userSessions map[string]string   // userID -> sessionID
+	mu           sync.RWMutex
 }
 
 // NewStore creates a new session store
 func NewStore() *Store {
 	store := &Store{
-		sessions: make(map[string]*Session),
+		sessions:     make(map[string]*Session),
 		userSessions: make(map[string]string),
 	}
 

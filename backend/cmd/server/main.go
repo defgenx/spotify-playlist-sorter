@@ -82,7 +82,7 @@ func main() {
 		Addr:         ":" + cfg.Server.Port,
 		Handler:      router,
 		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Minute, // Long timeout for SSE
+		WriteTimeout: 45 * time.Minute, // Covers SSE streams and the 30-minute execute timeout
 		IdleTimeout:  60 * time.Second,
 	}
 

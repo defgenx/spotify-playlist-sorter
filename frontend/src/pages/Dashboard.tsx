@@ -78,7 +78,7 @@ export function Dashboard() {
     setAnalysisEndpoint('/api/events?type=analysis');
 
     try {
-      const response = await fetch('/api/library/analysis', {
+      const response = await fetch('/api/library/analysis?refresh=true', {
         credentials: 'include',
       });
 
@@ -142,7 +142,7 @@ export function Dashboard() {
               {analysisResult?.playlists?.length ?? '-'}
             </p>
             <p className="text-sm text-spotify-lightgray mt-1">
-              {analysisResult ? 'User-created playlists' : 'Run analysis to see stats'}
+              {analysisResult ? 'Playlists in your library' : 'Run analysis to see stats'}
             </p>
           </CardContent>
         </Card>

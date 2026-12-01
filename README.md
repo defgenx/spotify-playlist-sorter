@@ -238,54 +238,15 @@ SESSION_SECRET=your_random_secret_here
 
 ## How It Works
 
-### 1. Genre Detection
+1. **Analyze** — liked songs, playlists and artist genres are fetched (and cached for 10 minutes).
+2. **Assess** — the Playlists page shows what each playlist really contains (dominant genre family,
+   cohesion, duplicates, liked overlap) and lets you pick owned playlists for a full **rework**.
+3. **Plan** — the Changes page sorts Liked Songs plus managed and reworked playlists so that every song
+   lands in exactly one playlist, optionally capped by a maximum number of playlists and a minimum size.
+4. **Execute** — the previewed plan is applied as-is, with live progress.
 
-```
-Liked Songs → Extract Artist IDs → Batch Fetch Artists → Get Genres → Normalize
-```
-
-- Fetches all liked songs (paginated, 50/request)
-- Collects unique artist IDs from first artist of each track
-- Batch fetches artist data (50 artists/request)
-- Extracts primary genre (first genre from artist)
-- Normalizes: lowercase, remove special chars, trim whitespace
-
-### 2. Sort Plan Generation
-
-```
-Liked Songs + Existing Playlists → Build Mapping → Identify Changes → Generate Plan
-```
-
-- Builds track-to-playlist mapping
-- Identifies songs not in any genre playlist → add
-- Identifies songs in wrong genre playlists → remove
-- Groups changes by genre
-- Determines new playlists to create
-
-### 3. Execution
-
-```
-Plan → Create Playlists → Add Tracks → Remove Tracks → Report Progress
-```
-
-- Creates new playlists with managed tag
-- Adds tracks in batches (100/request)
-- Removes tracks from wrong playlists
-- Streams progress via SSE
-
-## Managed Playlists
-
-The app identifies playlists it manages by checking for:
-```
-[Managed by SpotifyPlaylistSorter]
-```
-in the playlist description.
-
-**Behavior:**
-- Only adds songs to managed playlists
-- Only removes songs from managed playlists
-- Never modifies your personal playlists
-- Creates new playlists with this tag
+The algorithm, its safety guarantees and the managed-playlist tags are described in
+[docs/SORTING.md](docs/SORTING.md).
 
 ## OAuth Flow
 

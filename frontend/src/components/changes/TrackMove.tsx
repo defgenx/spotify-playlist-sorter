@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/Badge';
 
 interface TrackMoveProps {
   move: TrackMoveType;
-  variant?: 'add' | 'remove';
+  variant?: 'add' | 'remove' | 'duplicate';
 }
 
 export function TrackMove({ move, variant = 'add' }: TrackMoveProps) {
@@ -29,9 +29,12 @@ export function TrackMove({ move, variant = 'add' }: TrackMoveProps) {
           <p className="text-spotify-lightgray text-sm truncate">{move.artistName}</p>
 
           <div className="flex items-center space-x-2 mt-2 text-xs">
-            <span className="text-spotify-lightgray">{move.fromPlaylist}</span>
+            <span className="text-spotify-lightgray">{move.fromPlaylistName || 'Liked Songs'}</span>
             <ArrowRight className="w-3 h-3 text-spotify-lightgray" />
-            <span className="text-white font-medium">{move.toPlaylist}</span>
+            <span className="text-white font-medium">
+              {move.toPlaylistName}
+              {!move.toPlaylist && ' (new)'}
+            </span>
           </div>
 
           {move.reason && (
@@ -40,10 +43,10 @@ export function TrackMove({ move, variant = 'add' }: TrackMoveProps) {
         </div>
 
         <div className="flex flex-col items-end space-y-2">
-          <Badge variant={variant === 'add' ? 'success' : 'danger'}>
-            {variant === 'add' ? 'Add' : 'Remove'}
+          <Badge variant={variant === 'add' ? 'success' : variant === 'remove' ? 'danger' : 'warning'}>
+            {variant === 'add' ? 'Add' : variant === 'remove' ? 'Remove' : 'Dedupe'}
           </Badge>
-          <Badge variant="default">{move.genre}</Badge>
+          <Badge variant="default">{move.genre || 'no genre'}</Badge>
         </div>
       </CardContent>
     </Card>

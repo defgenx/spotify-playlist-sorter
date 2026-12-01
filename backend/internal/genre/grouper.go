@@ -14,50 +14,50 @@ type GenreGroup struct {
 
 // GroupSuggestion represents a suggestion to merge genres
 type GroupSuggestion struct {
-	ParentGenre    string   `json:"parentGenre"`
-	ChildGenres    []string `json:"childGenres"`
-	TotalTracks    int      `json:"totalTracks"`
-	PlaylistsToMerge int    `json:"playlistsToMerge"`
+	ParentGenre      string   `json:"parentGenre"`
+	ChildGenres      []string `json:"childGenres"`
+	TotalTracks      int      `json:"totalTracks"`
+	PlaylistsToMerge int      `json:"playlistsToMerge"`
 }
 
 // Predefined genre families - maps sub-genres to parent genres
 var genreFamilies = map[string]string{
 	// Rock family
-	"indie rock":        "Rock",
-	"alternative rock":  "Rock",
-	"classic rock":      "Rock",
-	"hard rock":         "Rock",
-	"soft rock":         "Rock",
-	"progressive rock":  "Rock",
-	"psychedelic rock":  "Rock",
-	"garage rock":       "Rock",
-	"punk rock":         "Rock",
-	"post-punk":         "Rock",
-	"art rock":          "Rock",
-	"folk rock":         "Rock",
-	"blues rock":        "Rock",
-	"southern rock":     "Rock",
-	"glam rock":         "Rock",
-	"stoner rock":       "Rock",
-	"grunge":            "Rock",
-	"britpop":           "Rock",
-	"rock":              "Rock",
+	"indie rock":       "Rock",
+	"alternative rock": "Rock",
+	"classic rock":     "Rock",
+	"hard rock":        "Rock",
+	"soft rock":        "Rock",
+	"progressive rock": "Rock",
+	"psychedelic rock": "Rock",
+	"garage rock":      "Rock",
+	"punk rock":        "Rock",
+	"post-punk":        "Rock",
+	"art rock":         "Rock",
+	"folk rock":        "Rock",
+	"blues rock":       "Rock",
+	"southern rock":    "Rock",
+	"glam rock":        "Rock",
+	"stoner rock":      "Rock",
+	"grunge":           "Rock",
+	"britpop":          "Rock",
+	"rock":             "Rock",
 
 	// Pop family
-	"indie pop":         "Pop",
-	"synth-pop":         "Pop",
-	"synthpop":          "Pop",
-	"electropop":        "Pop",
-	"dream pop":         "Pop",
-	"chamber pop":       "Pop",
-	"art pop":           "Pop",
-	"dance pop":         "Pop",
-	"power pop":         "Pop",
-	"baroque pop":       "Pop",
-	"k-pop":             "Pop",
-	"j-pop":             "Pop",
-	"c-pop":             "Pop",
-	"pop":               "Pop",
+	"indie pop":   "Pop",
+	"synth-pop":   "Pop",
+	"synthpop":    "Pop",
+	"electropop":  "Pop",
+	"dream pop":   "Pop",
+	"chamber pop": "Pop",
+	"art pop":     "Pop",
+	"dance pop":   "Pop",
+	"power pop":   "Pop",
+	"baroque pop": "Pop",
+	"k-pop":       "Pop",
+	"j-pop":       "Pop",
+	"c-pop":       "Pop",
+	"pop":         "Pop",
 
 	// Electronic family
 	"house":             "Electronic",
@@ -80,27 +80,27 @@ var genreFamilies = map[string]string{
 	"vaporwave":         "Electronic",
 
 	// Hip-Hop family
-	"hip hop":           "Hip-Hop",
-	"hip-hop":           "Hip-Hop",
-	"rap":               "Hip-Hop",
-	"trap":              "Hip-Hop",
-	"southern hip hop":  "Hip-Hop",
-	"east coast hip hop": "Hip-Hop",
-	"west coast hip hop": "Hip-Hop",
+	"hip hop":             "Hip-Hop",
+	"hip-hop":             "Hip-Hop",
+	"rap":                 "Hip-Hop",
+	"trap":                "Hip-Hop",
+	"southern hip hop":    "Hip-Hop",
+	"east coast hip hop":  "Hip-Hop",
+	"west coast hip hop":  "Hip-Hop",
 	"underground hip hop": "Hip-Hop",
-	"conscious hip hop": "Hip-Hop",
-	"boom bap":          "Hip-Hop",
-	"gangsta rap":       "Hip-Hop",
-	"drill":             "Hip-Hop",
+	"conscious hip hop":   "Hip-Hop",
+	"boom bap":            "Hip-Hop",
+	"gangsta rap":         "Hip-Hop",
+	"drill":               "Hip-Hop",
 
 	// R&B family
-	"r&b":               "R&B/Soul",
-	"rnb":               "R&B/Soul",
-	"soul":              "R&B/Soul",
-	"neo soul":          "R&B/Soul",
-	"contemporary r&b":  "R&B/Soul",
-	"funk":              "R&B/Soul",
-	"motown":            "R&B/Soul",
+	"r&b":              "R&B/Soul",
+	"rnb":              "R&B/Soul",
+	"soul":             "R&B/Soul",
+	"neo soul":         "R&B/Soul",
+	"contemporary r&b": "R&B/Soul",
+	"funk":             "R&B/Soul",
+	"motown":           "R&B/Soul",
 
 	// Metal family
 	"heavy metal":       "Metal",
@@ -116,32 +116,32 @@ var genreFamilies = map[string]string{
 	"metal":             "Metal",
 
 	// Jazz family
-	"jazz":              "Jazz",
-	"smooth jazz":       "Jazz",
-	"acid jazz":         "Jazz",
-	"jazz fusion":       "Jazz",
-	"bebop":             "Jazz",
-	"swing":             "Jazz",
-	"big band":          "Jazz",
-	"free jazz":         "Jazz",
+	"jazz":        "Jazz",
+	"smooth jazz": "Jazz",
+	"acid jazz":   "Jazz",
+	"jazz fusion": "Jazz",
+	"bebop":       "Jazz",
+	"swing":       "Jazz",
+	"big band":    "Jazz",
+	"free jazz":   "Jazz",
 
 	// Classical family
-	"classical":         "Classical",
-	"baroque":           "Classical",
-	"romantic":          "Classical",
-	"opera":             "Classical",
-	"orchestral":        "Classical",
-	"chamber music":     "Classical",
+	"classical":              "Classical",
+	"baroque":                "Classical",
+	"romantic":               "Classical",
+	"opera":                  "Classical",
+	"orchestral":             "Classical",
+	"chamber music":          "Classical",
 	"contemporary classical": "Classical",
 
 	// Country family
-	"country":           "Country",
-	"country rock":      "Country",
-	"alt-country":       "Country",
-	"americana":         "Country",
-	"bluegrass":         "Country",
-	"country pop":       "Country",
-	"outlaw country":    "Country",
+	"country":        "Country",
+	"country rock":   "Country",
+	"alt-country":    "Country",
+	"americana":      "Country",
+	"bluegrass":      "Country",
+	"country pop":    "Country",
+	"outlaw country": "Country",
 
 	// Folk family
 	"folk":              "Folk",
@@ -151,26 +151,26 @@ var genreFamilies = map[string]string{
 	"singer-songwriter": "Folk",
 
 	// Reggae family
-	"reggae":            "Reggae",
-	"dancehall":         "Reggae",
-	"dub":               "Reggae",
-	"ska":               "Reggae",
+	"reggae":    "Reggae",
+	"dancehall": "Reggae",
+	"dub":       "Reggae",
+	"ska":       "Reggae",
 
 	// Latin family
-	"latin":             "Latin",
-	"latin pop":         "Latin",
-	"salsa":             "Latin",
-	"bachata":           "Latin",
-	"cumbia":            "Latin",
-	"bossa nova":        "Latin",
-	"samba":             "Latin",
-	"reggaeton":         "Latin",
+	"latin":      "Latin",
+	"latin pop":  "Latin",
+	"salsa":      "Latin",
+	"bachata":    "Latin",
+	"cumbia":     "Latin",
+	"bossa nova": "Latin",
+	"samba":      "Latin",
+	"reggaeton":  "Latin",
 
 	// Blues family
-	"blues":             "Blues",
-	"delta blues":       "Blues",
-	"chicago blues":     "Blues",
-	"electric blues":    "Blues",
+	"blues":          "Blues",
+	"delta blues":    "Blues",
+	"chicago blues":  "Blues",
+	"electric blues": "Blues",
 }
 
 // parentKeywords maps keywords to their parent genre for smart detection

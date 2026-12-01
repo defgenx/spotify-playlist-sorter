@@ -1,49 +1,76 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { PlanOptions } from '@/lib/types';
+
+const toggle = (list: string[], item: string) =>
+  list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
 
 interface UIState {
   isDryRun: boolean;
   toggleDryRun: () => void;
   setDryRun: (value: boolean) => void;
+
   enabledGroups: string[];
-  setEnabledGroups: (groups: string[]) => void;
   toggleGroup: (group: string) => void;
   enableAllGroups: (groups: string[]) => void;
   disableAllGroups: () => void;
+
+  // Bucket names left out of sorting (persisted under its former name).
   disabledPlaylists: string[];
-  togglePlaylist: (playlist: string) => void;
+  togglePlaylist: (bucket: string) => void;
   enableAllPlaylists: () => void;
-  disableAllPlaylists: (playlists: string[]) => void;
+
+  maxPlaylists: number;
+  setMaxPlaylists: (n: number) => void;
+  minTracksPerPlaylist: number;
+  setMinTracksPerPlaylist: (n: number) => void;
+  includeLikedSongs: boolean;
+  setIncludeLikedSongs: (value: boolean) => void;
+
+  reworkPlaylistIds: string[];
+  toggleRework: (id: string) => void;
+  setReworkPlaylistIds: (ids: string[]) => void;
 }
 
 export const useUIStore = create<UIState>()(
   persist(
     (set) => ({
       isDryRun: true,
-      toggleDryRun: () => set((state) => ({ isDryRun: !state.isDryRun })),
+      toggleDryRun: () => set((s) => ({ isDryRun: !s.isDryRun })),
       setDryRun: (value) => set({ isDryRun: value }),
+
       enabledGroups: [],
-      setEnabledGroups: (groups) => set({ enabledGroups: groups }),
-      toggleGroup: (group) => set((state) => {
-        const newGroups = state.enabledGroups.includes(group)
-          ? state.enabledGroups.filter(g => g !== group)
-          : [...state.enabledGroups, group];
-        return { enabledGroups: newGroups };
-      }),
+      toggleGroup: (group) => set((s) => ({ enabledGroups: toggle(s.enabledGroups, group) })),
       enableAllGroups: (groups) => set({ enabledGroups: groups }),
       disableAllGroups: () => set({ enabledGroups: [] }),
+
       disabledPlaylists: [],
-      togglePlaylist: (playlist) => set((state) => {
-        const newDisabled = state.disabledPlaylists.includes(playlist)
-          ? state.disabledPlaylists.filter(p => p !== playlist)
-          : [...state.disabledPlaylists, playlist];
-        return { disabledPlaylists: newDisabled };
-      }),
+      togglePlaylist: (bucket) => set((s) => ({ disabledPlaylists: toggle(s.disabledPlaylists, bucket) })),
       enableAllPlaylists: () => set({ disabledPlaylists: [] }),
-      disableAllPlaylists: (playlists) => set({ disabledPlaylists: playlists }),
+
+      maxPlaylists: 0,
+      setMaxPlaylists: (n) => set({ maxPlaylists: Math.max(0, Math.floor(n) || 0) }),
+      minTracksPerPlaylist: 0,
+      setMinTracksPerPlaylist: (n) => set({ minTracksPerPlaylist: Math.max(0, Math.floor(n) || 0) }),
+      includeLikedSongs: true,
+      setIncludeLikedSongs: (value) => set({ includeLikedSongs: value }),
+
+      reworkPlaylistIds: [],
+      toggleRework: (id) => set((s) => ({ reworkPlaylistIds: toggle(s.reworkPlaylistIds, id) })),
+      setReworkPlaylistIds: (ids) => set({ reworkPlaylistIds: ids }),
     }),
-    {
-      name: 'ui-storage',
-    }
+    { name: 'ui-storage' }
   )
 );
+
+export function selectPlanOptions(s: UIState): PlanOptions {
+  return {
+    dryRun: s.isDryRun,
+    includeLikedSongs: s.includeLikedSongs,
+    reworkPlaylistIds: s.reworkPlaylistIds,
+    maxPlaylists: s.maxPlaylists,
+    minTracksPerPlaylist: s.minTracksPerPlaylist,
+    enabledGroups: s.enabledGroups,
+    excludedBuckets: s.disabledPlaylists,
+  };
+}

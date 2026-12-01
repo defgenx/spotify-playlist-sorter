@@ -32,8 +32,8 @@ func NewRouter(
 
 	// Create handlers
 	authHandler := handlers.NewAuthHandler(spotifyClient, sessionStore, cfg)
-	libraryHandler := handlers.NewLibraryHandler(spotifyClient, libraryService)
-	sortHandler := handlers.NewSortHandler(spotifyClient, libraryService, sorterService, executorService)
+	libraryHandler := handlers.NewLibraryHandler(spotifyClient, sessionStore, libraryService)
+	sortHandler := handlers.NewSortHandler(spotifyClient, sessionStore, sorterService, executorService)
 	eventsHandler := handlers.NewEventsHandler(broadcaster)
 
 	// Health check
@@ -64,6 +64,12 @@ func NewRouter(
 			library := protected.Group("/library")
 			{
 				library.GET("/analysis", libraryHandler.GetAnalysis)
+			}
+
+			playlists := protected.Group("/playlists")
+			{
+				playlists.GET("", libraryHandler.ListPlaylists)
+				playlists.POST("/assess", libraryHandler.AssessPlaylists)
 			}
 
 			// Sort routes

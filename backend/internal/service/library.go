@@ -2,50 +2,101 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"sync"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	"github.com/zmb3/spotify/v2"
 
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/domain"
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/genre"
+	"github.com/adelvecchio/spotify-playlist-sorter/internal/planner"
 	spotifyClient "github.com/adelvecchio/spotify-playlist-sorter/internal/spotify"
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/sse"
 )
 
-// LibraryService handles fetching and analyzing user's Spotify library
+// snapshotTTL bounds how stale a cached library may be before it is re-fetched.
+const snapshotTTL = 10 * time.Minute
+
+// LibraryService fetches the user's library and caches it between requests.
 type LibraryService struct {
 	spotifyClient *spotifyClient.Client
 	broadcaster   *sse.Broadcaster
+
+	mu        sync.Mutex
+	snapshots map[string]*Snapshot
+
+	// Artist genres are global facts, shared across users for the process lifetime.
+	artistMu     sync.RWMutex
+	artistGenres map[string][]string
 }
 
-// NewLibraryService creates a new library service
+// Snapshot is one user's library as last fetched from Spotify.
+type Snapshot struct {
+	mu          sync.Mutex
+	userID      string
+	fetchedAt   time.Time
+	likedTracks []domain.Track
+	playlists   []domain.Playlist
+	tracks      map[string]domain.Track
+}
+
+// LibraryAnalysis summarises the user's liked songs.
+type LibraryAnalysis struct {
+	Playlists           []domain.Playlist            `json:"playlists"`
+	GenreDistribution   map[string]int               `json:"genreDistribution"`
+	TotalLikedSongs     int                          `json:"totalLikedSongs"`
+	TracksWithGenre     int                          `json:"tracksWithGenre"`
+	TracksWithoutGenre  int                          `json:"tracksWithoutGenre"`
+	GroupingSuggestions []genre.GroupSuggestion      `json:"groupingSuggestions"`
+	GenreGroups         map[string]*genre.GenreGroup `json:"genreGroups"`
+	FetchedAt           time.Time                    `json:"fetchedAt"`
+}
+
 func NewLibraryService(client *spotifyClient.Client, broadcaster *sse.Broadcaster) *LibraryService {
 	return &LibraryService{
 		spotifyClient: client,
 		broadcaster:   broadcaster,
+		snapshots:     map[string]*Snapshot{},
+		artistGenres:  map[string][]string{},
 	}
 }
 
-// LibraryAnalysis contains the complete analysis of user's library
-type LibraryAnalysis struct {
-	Tracks             []domain.Track            `json:"tracks"`
-	Playlists          []domain.Playlist         `json:"playlists"`
-	GenreDistribution  map[string]int            `json:"genreDistribution"`
-	TotalLikedSongs    int                       `json:"totalLikedSongs"`
-	TracksWithGenre    int                       `json:"tracksWithGenre"`
-	TracksWithoutGenre int                       `json:"tracksWithoutGenre"`
-	GroupingSuggestions []genre.GroupSuggestion  `json:"groupingSuggestions"`
-	GenreGroups        map[string]*genre.GenreGroup `json:"genreGroups"`
+// Snapshot returns the cached library, fetching it when missing, stale, or refresh is set.
+// Managed playlists are always loaded with their tracks.
+func (s *LibraryService) Snapshot(ctx context.Context, client *spotify.Client, userID string, refresh bool) (*Snapshot, error) {
+	s.mu.Lock()
+	snap, ok := s.snapshots[userID]
+	s.mu.Unlock()
+	if ok && !refresh && time.Since(snap.fetchedAt) < snapshotTTL {
+		return snap, nil
+	}
+
+	snap, err := s.fetchSnapshot(ctx, client, userID)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.snapshots[userID] = snap
+	s.mu.Unlock()
+	return snap, nil
 }
 
-// AnalyzeLibrary fetches all liked songs, playlists, and analyzes genres
-func (s *LibraryService) AnalyzeLibrary(ctx context.Context, client *spotify.Client, userID string) (*LibraryAnalysis, error) {
-	log.Info().Str("userID", userID).Msg("Starting library analysis")
+// Invalidate drops the cached library, e.g. after the playlists were modified.
+func (s *LibraryService) Invalidate(userID string) {
+	s.mu.Lock()
+	delete(s.snapshots, userID)
+	s.mu.Unlock()
+}
 
-	// Fetch liked songs
+func (s *LibraryService) fetchSnapshot(ctx context.Context, client *spotify.Client, userID string) (*Snapshot, error) {
+	log.Info().Str("userID", userID).Msg("Fetching library")
+
 	s.broadcaster.SendProgress(userID, sse.PhaseFetchingLikedSongs, 0, 0, "Fetching your liked songs...")
-	tracks, err := s.spotifyClient.FetchAllLikedSongs(ctx, client, func(current, total int) {
+	liked, err := s.spotifyClient.FetchAllLikedSongs(ctx, client, func(current, total int) {
 		s.broadcaster.SendProgress(userID, sse.PhaseFetchingLikedSongs, current, total,
 			fmt.Sprintf("Fetching liked songs: %d/%d", current, total))
 	})
@@ -53,210 +104,202 @@ func (s *LibraryService) AnalyzeLibrary(ctx context.Context, client *spotify.Cli
 		return nil, fmt.Errorf("failed to fetch liked songs: %w", err)
 	}
 
-	log.Info().Int("count", len(tracks)).Msg("Fetched liked songs")
-
-	// Fetch playlists
 	s.broadcaster.SendProgress(userID, sse.PhaseFetchingPlaylists, 0, 0, "Fetching your playlists...")
 	playlists, err := s.spotifyClient.FetchAllPlaylists(ctx, client, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch playlists: %w", err)
 	}
 
-	log.Info().Int("count", len(playlists)).Msg("Fetched playlists")
+	snap := &Snapshot{
+		userID:      userID,
+		fetchedAt:   time.Now(),
+		likedTracks: liked,
+		playlists:   playlists,
+		tracks:      make(map[string]domain.Track, len(liked)),
+	}
+	for _, t := range liked {
+		snap.tracks[t.ID] = t
+	}
 
-	// Fetch playlist tracks for managed playlists
-	s.broadcaster.SendInfo(userID, "Loading managed playlists...")
-	for i := range playlists {
-		if playlists[i].ManagedByApp && playlists[i].OwnerID == userID {
-			trackIDs, err := s.spotifyClient.FetchPlaylistTracks(ctx, client, playlists[i].ID)
-			if err != nil {
-				log.Warn().Err(err).Str("playlistID", playlists[i].ID).Msg("Failed to fetch playlist tracks")
-				continue
-			}
-			playlists[i].TrackIDs = trackIDs
+	var managed []string
+	for _, p := range playlists {
+		if p.ManagedByApp && p.IsOwnedBy(userID) {
+			managed = append(managed, p.ID)
 		}
 	}
 
-	// Build track to playlist mapping
-	trackToPlaylists := make(map[string][]string)
-	for _, playlist := range playlists {
-		if playlist.ManagedByApp && playlist.OwnerID == userID {
-			for _, trackID := range playlist.TrackIDs {
-				trackToPlaylists[trackID] = append(trackToPlaylists[trackID], playlist.ID)
-			}
-		}
+	snap.mu.Lock()
+	defer snap.mu.Unlock()
+	if err := s.loadPlaylistsLocked(ctx, client, snap, managed); err != nil {
+		return nil, err
 	}
-
-	// Update tracks with playlist membership
-	for i := range tracks {
-		if playlists, ok := trackToPlaylists[tracks[i].ID]; ok {
-			tracks[i].InPlaylists = playlists
-		}
-	}
-
-	// Fetch artist genres
-	s.broadcaster.SendProgress(userID, sse.PhaseFetchingArtists, 0, len(tracks), "Fetching artist information...")
-	tracks, err = s.enrichTracksWithGenres(ctx, client, tracks, userID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to enrich tracks with genres: %w", err)
-	}
-
-	// Analyze genre distribution
-	s.broadcaster.SendProgress(userID, sse.PhaseAnalyzing, 0, 0, "Analyzing your music library...")
-	genreDistribution := make(map[string]int)
-	tracksWithGenre := 0
-	tracksWithoutGenre := 0
-
-	for _, track := range tracks {
-		if track.PrimaryGenre != "" {
-			genreDistribution[track.PrimaryGenre]++
-			tracksWithGenre++
-		} else {
-			tracksWithoutGenre++
-		}
-	}
-
-	// Generate grouping suggestions (min 10 tracks per genre to suggest grouping)
-	groupingSuggestions := genre.SuggestGroupings(genreDistribution, 10)
-	genreGroups := genre.GroupGenres(genreDistribution)
-
-	log.Info().
-		Int("total", len(tracks)).
-		Int("withGenre", tracksWithGenre).
-		Int("withoutGenre", tracksWithoutGenre).
-		Int("uniqueGenres", len(genreDistribution)).
-		Int("groupingSuggestions", len(groupingSuggestions)).
-		Msg("Library analysis complete")
-
-	return &LibraryAnalysis{
-		Tracks:              tracks,
-		Playlists:           playlists,
-		GenreDistribution:   genreDistribution,
-		TotalLikedSongs:     len(tracks),
-		TracksWithGenre:     tracksWithGenre,
-		TracksWithoutGenre:  tracksWithoutGenre,
-		GroupingSuggestions: groupingSuggestions,
-		GenreGroups:         genreGroups,
-	}, nil
-}
-
-// enrichTracksWithGenres fetches artist information and assigns genres to tracks
-func (s *LibraryService) enrichTracksWithGenres(ctx context.Context, client *spotify.Client, tracks []domain.Track, userID string) ([]domain.Track, error) {
-	// Collect unique artist IDs
-	artistIDMap := make(map[string]bool)
-	for _, track := range tracks {
-		for _, artist := range track.Artists {
-			artistIDMap[artist.ID] = true
-		}
-	}
-
-	// Convert to slice
-	artistIDs := make([]spotify.ID, 0, len(artistIDMap))
-	for id := range artistIDMap {
-		artistIDs = append(artistIDs, spotify.ID(id))
-	}
-
-	log.Info().Int("count", len(artistIDs)).Msg("Fetching artist genres")
-
-	// Batch fetch artists
-	artistsMap, err := s.spotifyClient.BatchFetchArtists(ctx, client, artistIDs)
-	if err != nil {
+	if err := s.resolveGenresLocked(ctx, client, snap); err != nil {
 		return nil, err
 	}
 
-	// Update tracks with artist genres
-	for i := range tracks {
-		for j := range tracks[i].Artists {
-			artistID := tracks[i].Artists[j].ID
-			if artist, ok := artistsMap[artistID]; ok && artist != nil {
-				tracks[i].Artists[j].Genres = artist.Genres
-			}
-		}
-
-		// Assign primary genre
-		tracks[i].PrimaryGenre = s.determinePrimaryGenre(tracks[i])
-
-		// Update progress periodically
-		if (i+1)%100 == 0 || i == len(tracks)-1 {
-			s.broadcaster.SendProgress(userID, sse.PhaseFetchingArtists, i+1, len(tracks),
-				fmt.Sprintf("Processing artist genres: %d/%d", i+1, len(tracks)))
-		}
-	}
-
-	return tracks, nil
+	log.Info().Int("liked", len(liked)).Int("playlists", len(playlists)).Msg("Library fetched")
+	return snap, nil
 }
 
-// determinePrimaryGenre determines the primary genre for a track based on its artists
-func (s *LibraryService) determinePrimaryGenre(track domain.Track) string {
-	// Collect all genres from all artists
-	var allGenres []string
-	genreCounts := make(map[string]int)
-
-	for _, artist := range track.Artists {
-		for _, g := range artist.Genres {
-			normalized := genre.NormalizeGenre(g)
-			if normalized != "" {
-				allGenres = append(allGenres, g)
-				genreCounts[normalized]++
-			}
-		}
+// LoadPlaylists makes sure the given playlists' tracks and genres are loaded. A playlist that
+// fails to load is skipped and reported in the returned error; the others are still loaded.
+func (s *LibraryService) LoadPlaylists(ctx context.Context, client *spotify.Client, snap *Snapshot, ids []string) error {
+	snap.mu.Lock()
+	defer snap.mu.Unlock()
+	loadErr := s.loadPlaylistsLocked(ctx, client, snap, ids)
+	if err := s.resolveGenresLocked(ctx, client, snap); err != nil {
+		return errors.Join(loadErr, err)
 	}
-
-	if len(allGenres) == 0 {
-		return ""
-	}
-
-	// Find the most common genre
-	maxCount := 0
-	var primaryGenre string
-
-	for g, count := range genreCounts {
-		if count > maxCount {
-			maxCount = count
-			// Find original (non-normalized) genre name
-			for _, original := range allGenres {
-				if genre.NormalizeGenre(original) == g {
-					primaryGenre = original
-					break
-				}
-			}
-		}
-	}
-
-	// If still no primary genre, use the extraction logic
-	if primaryGenre == "" {
-		primaryGenre = genre.ExtractPrimaryGenre(allGenres)
-	}
-
-	return primaryGenre
+	return loadErr
 }
 
-// GetManagedPlaylists returns only playlists managed by the app
-func (s *LibraryService) GetManagedPlaylists(playlists []domain.Playlist, userID string) []domain.Playlist {
-	var managed []domain.Playlist
-	for _, p := range playlists {
-		if p.ManagedByApp && p.OwnerID == userID {
-			managed = append(managed, p)
+func (s *LibraryService) loadPlaylistsLocked(ctx context.Context, client *spotify.Client, snap *Snapshot, ids []string) error {
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	var pending []int
+	for i := range snap.playlists {
+		if want[snap.playlists[i].ID] && !snap.playlists[i].TracksLoaded {
+			pending = append(pending, i)
 		}
 	}
-	return managed
-}
-
-// BuildGenreToPlaylistMap creates a mapping from normalized genre to playlist
-// When enabledGroups is provided, the map will be used with effective genres (after grouping)
-func (s *LibraryService) BuildGenreToPlaylistMap(playlists []domain.Playlist, userID string, enabledGroups map[string]bool) map[string]*domain.Playlist {
-	result := make(map[string]*domain.Playlist)
-
-	for i := range playlists {
-		if playlists[i].ManagedByApp && playlists[i].OwnerID == userID {
-			playlistGenre := playlists[i].AssignedGenre
-			normalized := genre.NormalizeGenre(playlistGenre)
-			if normalized != "" {
-				// Map the playlist's genre directly
-				result[normalized] = &playlists[i]
+	var errs []error
+	for n, i := range pending {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		p := &snap.playlists[i]
+		s.broadcaster.SendProgress(snap.userID, sse.PhaseFetchingPlaylists, n+1, len(pending),
+			fmt.Sprintf("Loading playlist %s (%d/%d)", p.Name, n+1, len(pending)))
+		items, err := s.spotifyClient.FetchPlaylistTracks(ctx, client, p.ID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("failed to load playlist %q: %w", p.Name, err))
+			continue
+		}
+		p.TrackIDs = items.TrackIDs
+		p.UnmovableItems = items.Unmovable
+		p.TracksLoaded = true
+		for _, t := range items.Tracks {
+			if _, ok := snap.tracks[t.ID]; !ok {
+				snap.tracks[t.ID] = t
 			}
 		}
 	}
+	return errors.Join(errs...)
+}
 
-	return result
+// resolveGenresLocked fetches unknown artists and recomputes every track's primary genre.
+func (s *LibraryService) resolveGenresLocked(ctx context.Context, client *spotify.Client, snap *Snapshot) error {
+	var missing []spotify.ID
+	seen := map[string]bool{}
+	s.artistMu.RLock()
+	for _, t := range snap.tracks {
+		for _, a := range t.Artists {
+			if a.ID == "" || seen[a.ID] {
+				continue
+			}
+			seen[a.ID] = true
+			if _, ok := s.artistGenres[a.ID]; !ok {
+				missing = append(missing, spotify.ID(a.ID))
+			}
+		}
+	}
+	s.artistMu.RUnlock()
+
+	if len(missing) > 0 {
+		s.broadcaster.SendProgress(snap.userID, sse.PhaseFetchingArtists, 0, len(missing),
+			fmt.Sprintf("Fetching genres for %d artists...", len(missing)))
+		artists, err := s.spotifyClient.BatchFetchArtists(ctx, client, missing)
+		if err != nil {
+			return fmt.Errorf("failed to fetch artists: %w", err)
+		}
+		s.artistMu.Lock()
+		for _, id := range missing {
+			// Unknown artists are cached as genre-less so they are not re-requested.
+			var genres []string
+			if a := artists[id.String()]; a != nil {
+				genres = a.Genres
+			}
+			s.artistGenres[id.String()] = genres
+		}
+		s.artistMu.Unlock()
+	}
+
+	s.artistMu.RLock()
+	defer s.artistMu.RUnlock()
+	apply := func(t *domain.Track) {
+		// Copy artists: earlier PlannerInput clones share the old backing array.
+		artists := append([]domain.Artist(nil), t.Artists...)
+		lists := make([][]string, len(artists))
+		for j := range artists {
+			artists[j].Genres = s.artistGenres[artists[j].ID]
+			lists[j] = artists[j].Genres
+		}
+		t.Artists = artists
+		t.PrimaryGenre = genre.PrimaryGenre(lists)
+	}
+	for id, t := range snap.tracks {
+		apply(&t)
+		snap.tracks[id] = t
+	}
+	for i := range snap.likedTracks {
+		snap.likedTracks[i] = snap.tracks[snap.likedTracks[i].ID]
+	}
+	return nil
+}
+
+// PlannerInput copies the snapshot so a plan can be computed without holding its lock.
+func (snap *Snapshot) PlannerInput() planner.Input {
+	snap.mu.Lock()
+	defer snap.mu.Unlock()
+	return planner.Input{
+		UserID:      snap.userID,
+		LikedTracks: append([]domain.Track(nil), snap.likedTracks...),
+		Playlists:   append([]domain.Playlist(nil), snap.playlists...),
+		Tracks:      maps.Clone(snap.tracks),
+	}
+}
+
+// Analysis summarises the genres of the user's liked songs.
+func (snap *Snapshot) Analysis() *LibraryAnalysis {
+	in := snap.PlannerInput()
+	dist := map[string]int{}
+	with := 0
+	for _, t := range in.LikedTracks {
+		if t.PrimaryGenre != "" {
+			dist[t.PrimaryGenre]++
+			with++
+		}
+	}
+	return &LibraryAnalysis{
+		Playlists:           in.Playlists,
+		GenreDistribution:   dist,
+		TotalLikedSongs:     len(in.LikedTracks),
+		TracksWithGenre:     with,
+		TracksWithoutGenre:  len(in.LikedTracks) - with,
+		GroupingSuggestions: genre.SuggestGroupings(dist, 10),
+		GenreGroups:         genre.GroupGenres(dist),
+		FetchedAt:           snap.fetchedAt,
+	}
+}
+
+// Assess describes the genre make-up of the given playlists, which must be loaded.
+func (snap *Snapshot) Assess(ids []string) []domain.PlaylistAssessment {
+	in := snap.PlannerInput()
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	var selected []*domain.Playlist
+	for i := range in.Playlists {
+		if want[in.Playlists[i].ID] && in.Playlists[i].TracksLoaded {
+			selected = append(selected, &in.Playlists[i])
+		}
+	}
+	liked := make(map[string]bool, len(in.LikedTracks))
+	for _, t := range in.LikedTracks {
+		liked[t.ID] = true
+	}
+	return planner.Assess(selected, in.Tracks, liked)
 }

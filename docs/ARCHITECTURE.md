@@ -143,47 +143,19 @@ backend/
 
 #### Services
 
-**LibraryService** (`service/library.go`)
-```go
-type LibraryService struct {
-    spotifyClient *spotify.Client
-    broadcaster   *sse.Broadcaster
-}
+**LibraryService** (`service/library.go`) — fetches liked songs, playlists, playlist tracks and artist
+genres; keeps a per-user snapshot for 10 minutes and an artist-genre cache shared across users. Also
+produces the analysis and playlist assessments.
 
-func (s *LibraryService) AnalyzeLibrary(ctx context.Context, token *oauth2.Token) (*domain.LibraryAnalysis, error)
-```
-- Fetches all liked songs (paginated, 50/request)
-- Collects unique artist IDs
-- Batch fetches artist data (50/request)
-- Extracts primary genre per track
-- Groups tracks by normalized genre
+**SorterService** (`service/sorter.go`) — builds a plan from the snapshot via `planner.Build` and keeps
+the latest plan per user so `/api/sort/execute` runs exactly what was previewed.
 
-**SorterService** (`service/sorter.go`)
-```go
-type SorterService struct {
-    spotifyClient *spotify.Client
-}
+**planner** (`planner/`) — pure functions: bucket assignment, playlist cap, target selection, desired
+state diff, assessments. No I/O; covered by `planner_test.go`.
 
-func (s *SorterService) GeneratePlan(ctx context.Context, analysis *domain.LibraryAnalysis, playlists []domain.Playlist) *domain.SortPlan
-```
-- Analyzes current playlist state
-- Identifies managed playlists (by description tag)
-- Determines tracks to add/remove
-- Creates execution plan
+**ExecutorService** (`service/executor.go`) — applies a plan to Spotify and streams progress over SSE.
 
-**ExecutorService** (`service/executor.go`)
-```go
-type ExecutorService struct {
-    spotifyClient *spotify.Client
-    broadcaster   *sse.Broadcaster
-}
-
-func (s *ExecutorService) Execute(ctx context.Context, plan *domain.SortPlan, token *oauth2.Token) error
-```
-- Creates new playlists with managed tag
-- Adds tracks in batches (100/request)
-- Removes tracks from wrong playlists
-- Broadcasts progress updates
+The planning algorithm, execution order and safety guarantees are in [SORTING.md](SORTING.md).
 
 #### Infrastructure
 
@@ -254,55 +226,16 @@ func (b *Broadcaster) Broadcast(userID string, event Event)
    └─► Return: LibraryAnalysis with grouped tracks
 ```
 
-#### Sort Plan Flow
+#### Sort Plan and Execution Flow
 
 ```
-1. Frontend: POST /api/sort/plan
-   │
-2. Handler: Get analysis + existing playlists
-   │
-3. SorterService.GeneratePlan():
-   │
-   ├─► Filter: Identify managed playlists
-   │
-   ├─► Build: Track-to-playlist mapping
-   │
-   ├─► Compare: Current state vs desired state
-   │
-   ├─► Calculate: Required operations
-   │   ├── Playlists to create
-   │   ├── Tracks to add
-   │   └── Tracks to remove
-   │
-   └─► Return: SortPlan with operations
+POST /api/sort/plan    → Snapshot (cached) → load rework playlists → planner.Build → store plan
+GET  /api/events       ← progress stream (opened by the frontend before executing)
+POST /api/sort/execute → take stored plan by planId → create → adopt → add → remove
+                         → collapse duplicates → delete emptied playlists → invalidate snapshot
 ```
 
-#### Execution Flow
-
-```
-1. Frontend: POST /api/sort/execute
-   │
-2. Handler: Validate plan, get token
-   │
-3. ExecutorService.Execute():
-   │
-   ├─► Broadcast: "creating_playlists"
-   │
-   ├─► For each new genre:
-   │   └── Spotify API: POST /users/{id}/playlists
-   │
-   ├─► Broadcast: "adding_tracks"
-   │
-   ├─► For each playlist:
-   │   └── Spotify API: POST /playlists/{id}/tracks (batched)
-   │
-   ├─► Broadcast: "removing_tracks"
-   │
-   ├─► For each removal:
-   │   └── Spotify API: DELETE /playlists/{id}/tracks
-   │
-   └─► Broadcast: "complete"
-```
+See [SORTING.md](SORTING.md) for what each step does.
 
 ---
 

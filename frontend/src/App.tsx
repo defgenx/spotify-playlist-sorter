@@ -8,6 +8,7 @@ import { Callback } from '@/pages/Callback';
 import { Dashboard } from '@/pages/Dashboard';
 import { Genres } from '@/pages/Genres';
 import { Changes } from '@/pages/Changes';
+import { Playlists } from '@/pages/Playlists';
 import { Loader2 } from 'lucide-react';
 
 const queryClient = new QueryClient({
@@ -76,6 +77,16 @@ function App() {
               <ProtectedRoute>
                 <AppLayout>
                   <Genres />
+                </AppLayout>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/playlists"
+            element={
+              <ProtectedRoute>
+                <AppLayout>
+                  <Playlists />
                 </AppLayout>
               </ProtectedRoute>
             }

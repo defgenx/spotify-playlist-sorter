@@ -1,30 +1,30 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { useUIStore } from '@/stores/uiStore';
+import { selectPlanOptions, useUIStore } from '@/stores/uiStore';
 
-export function useLibraryStats() {
+export function usePlaylists() {
   return useQuery({
-    queryKey: ['library', 'stats'],
-    queryFn: () => api.getLibraryStats(),
+    queryKey: ['playlists'],
+    queryFn: () => api.listPlaylists(),
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+export function useAssessPlaylists() {
+  return useMutation({
+    mutationFn: (ids: string[]) => api.assessPlaylists(ids),
   });
 }
 
 export function useCreateSortPlan() {
-  const isDryRun = useUIStore((state) => state.isDryRun);
-  const enabledGroups = useUIStore((state) => state.enabledGroups);
-  const disabledPlaylists = useUIStore((state) => state.disabledPlaylists);
-
   return useMutation({
-    mutationFn: () => api.createSortPlan(isDryRun, enabledGroups, disabledPlaylists),
+    mutationFn: (opts: { refresh?: boolean } | void) =>
+      api.createSortPlan({ ...selectPlanOptions(useUIStore.getState()), ...(opts ?? {}) }),
   });
 }
 
 export function useExecuteSortPlan() {
-  const isDryRun = useUIStore((state) => state.isDryRun);
-  const enabledGroups = useUIStore((state) => state.enabledGroups);
-  const disabledPlaylists = useUIStore((state) => state.disabledPlaylists);
-
   return useMutation({
-    mutationFn: () => api.executeSortPlan(isDryRun, enabledGroups, disabledPlaylists),
+    mutationFn: (planId: string) => api.executeSortPlan(planId, useUIStore.getState().isDryRun),
   });
 }

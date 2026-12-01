@@ -3,10 +3,11 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { GenreGrid } from '@/components/genres/GenreGrid';
 import { useCreateSortPlan } from '@/hooks/useApi';
+import type { SortPlan } from '@/lib/types';
 import { RefreshCw } from 'lucide-react';
 
 export function Genres() {
-  const [plan, setPlan] = useState<any>(null);
+  const [plan, setPlan] = useState<SortPlan | null>(null);
   const createPlan = useCreateSortPlan();
 
   const handleLoadGenres = async () => {
@@ -24,7 +25,7 @@ export function Genres() {
         <div>
           <h1 className="text-3xl font-bold text-white mb-2">Genres</h1>
           <p className="text-spotify-lightgray">
-            View all genres detected in your library
+            Playlists the current sorting options would produce
           </p>
         </div>
 
@@ -56,22 +57,22 @@ export function Genres() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Card variant="highlighted">
               <CardHeader>
-                <CardTitle>Total Genres</CardTitle>
+                <CardTitle>Resulting Playlists</CardTitle>
               </CardHeader>
               <CardContent>
                 <p className="text-3xl font-bold text-white">
-                  {plan.genreStats.length}
+                  {plan.genreStats.filter((g) => !g.excluded).length}
                 </p>
               </CardContent>
             </Card>
 
             <Card variant="highlighted">
               <CardHeader>
-                <CardTitle>New Genres</CardTitle>
+                <CardTitle>New Playlists</CardTitle>
               </CardHeader>
               <CardContent>
                 <p className="text-3xl font-bold text-white">
-                  {plan.genreStats.filter((g: any) => g.isNew).length}
+                  {plan.genreStats.filter((g) => g.isNew && !g.excluded).length}
                 </p>
               </CardContent>
             </Card>
@@ -90,7 +91,7 @@ export function Genres() {
           </CardHeader>
           <CardContent>
             <p className="text-spotify-lightgray">
-              Some tracks could not be categorized into a genre. These will be skipped during sorting.
+              Spotify has no genre for these tracks' artists. They go to the “Other” playlist.
             </p>
           </CardContent>
         </Card>

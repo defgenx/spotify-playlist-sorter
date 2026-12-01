@@ -212,112 +212,80 @@ Analyze user's liked songs and detect genres.
 
 ---
 
-### Sort
+### Playlists
 
-#### `POST /api/sort/plan`
+#### `GET /api/playlists`
 
-Generate a sort plan for organizing tracks into genre playlists.
+Lists the user's playlists (without tracks). `?refresh=true` re-fetches the library.
 
-**Auth Required**: Yes
+**Response**: `{ "userId": "...", "playlists": [Playlist] }` — a playlist is reworkable when
+`ownerId === userId`.
 
-**Request Body**:
-```json
-{
-  "dryRun": true
-}
-```
+#### `POST /api/playlists/assess`
 
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `dryRun` | boolean | No | If true, only preview changes (default: false) |
+Loads up to 100 playlists and describes their genre make-up.
 
-**Response**:
-```json
-{
-  "id": "plan-uuid-123",
-  "dryRun": true,
-  "summary": {
-    "totalTracks": 500,
-    "tracksToAdd": 450,
-    "tracksToRemove": 30,
-    "playlistsToCreate": 5,
-    "playlistsToUpdate": 12
-  },
-  "operations": [
-    {
-      "type": "create_playlist",
-      "genre": "indie rock",
-      "playlistName": "indie rock"
-    },
-    {
-      "type": "add_tracks",
-      "genre": "rock",
-      "playlistId": "playlist123",
-      "playlistName": "rock",
-      "trackIds": ["track1", "track2", "track3"],
-      "trackCount": 3
-    },
-    {
-      "type": "remove_tracks",
-      "genre": "pop",
-      "playlistId": "playlist456",
-      "playlistName": "pop",
-      "trackIds": ["track4"],
-      "trackCount": 1
-    }
-  ]
-}
-```
+**Request Body**: `{ "playlistIds": ["id1", "id2"] }`
 
-**Operation Types**:
-- `create_playlist` - Create a new genre playlist
-- `add_tracks` - Add tracks to a playlist
-- `remove_tracks` - Remove tracks from a playlist (only managed playlists)
-
-**Errors**:
-- `401 Unauthorized` - Not authenticated
-- `500 Internal Server Error` - Failed to generate plan
+**Response**: `{ "assessments": [PlaylistAssessment] }` with, per playlist: `trackCount` (distinct),
+`duplicateItems` (repeat entries), `likedTracks`, `unknownGenre`, `unmovableItems` (local files and
+episodes), `sharedTracks` (also in another assessed playlist), `topGenres` / `topFamilies`
+(`{genre, count, share}`), `dominantFamily` and `cohesion` (share of the dominant family).
 
 ---
 
+### Sort
+
+How plans are computed is described in [SORTING.md](SORTING.md).
+
+#### `POST /api/sort/plan`
+
+Computes a plan from the cached library and stores it for execution.
+
+**Request Body** (all fields optional):
+```json
+{
+  "dryRun": true,
+  "refresh": false,
+  "includeLikedSongs": true,
+  "reworkPlaylistIds": ["playlistId"],
+  "maxPlaylists": 12,
+  "minTracksPerPlaylist": 5,
+  "enabledGroups": ["Rock"],
+  "excludedBuckets": ["jazz"]
+}
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `refresh` | `false` | Re-fetch the library instead of using the 10-minute cache |
+| `includeLikedSongs` | `true` | Sort Liked Songs |
+| `reworkPlaylistIds` | `[]` | Owned playlists to redistribute (adopted or deleted) |
+| `maxPlaylists` | `0` (no limit) | Cap on resulting playlists |
+| `minTracksPerPlaylist` | `0` | Smaller genres are folded into their family or "Other" |
+| `enabledGroups` | `[]` | Genre families always merged into one playlist |
+| `excludedBuckets` | `[]` | Resulting playlists to skip (alias: `disabledPlaylists`) |
+
+**Response**: a `SortPlan` — `id`, `totalPoolTracks`, `tracksToAdd`, `tracksToRemove`,
+`duplicatesToCollapse` (TrackMove lists), `playlistsToCreate` (names), `playlistsToAdopt`,
+`playlistsToDelete`, `genreStats` (one per resulting playlist, with `mergedGenres`), `assessments`
+(scope playlists, with `targetBucket` and `misplaced`), `groupingSuggestions`.
+
+A `TrackMove` has `trackId`, `trackName`, `artistName`, `genre`, `bucket`, `fromPlaylist(Name)`,
+`toPlaylist(Name)` and `reason`; `toPlaylist` is empty when the target is created by the plan.
+
 #### `POST /api/sort/execute`
 
-Execute a previously generated sort plan.
+Executes the stored plan. Subscribe to `/api/events` first to receive progress.
 
-**Auth Required**: Yes
+**Request Body**: `{ "planId": "plan-uuid", "dryRun": false }` — with `dryRun: true` nothing is changed.
 
-**Request Body**:
-```json
-{
-  "planId": "plan-uuid-123"
-}
-```
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `planId` | string | Yes | ID of the plan to execute |
-
-**Response**:
-```json
-{
-  "success": true,
-  "executed": {
-    "playlistsCreated": 5,
-    "tracksAdded": 450,
-    "tracksRemoved": 30
-  }
-}
-```
-
-**Notes**:
-- Progress is streamed via SSE (subscribe to `/api/events` first)
-- Only executes plans that are not in dry-run mode
-- Tracks are added/removed in batches of 100
+**Response**: `ExecutionResult` — `success`, `playlistsCreated`, `playlistsAdopted`,
+`playlistsDeleted`, `tracksAdded`, `tracksRemoved`, `duplicatesRemoved`, `errors`.
 
 **Errors**:
-- `400 Bad Request` - Invalid plan ID or dry-run plan
-- `401 Unauthorized` - Not authenticated
-- `500 Internal Server Error` - Execution failed
+- `400 Bad Request` - `planId` missing
+- `409 Conflict` - plan unknown, already executed, superseded by a newer plan, or older than 30 minutes
 
 ---
 

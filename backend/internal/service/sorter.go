@@ -2,218 +2,75 @@ package service
 
 import (
 	"context"
-	"fmt"
+	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/zmb3/spotify/v2"
 
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/domain"
-	"github.com/adelvecchio/spotify-playlist-sorter/internal/genre"
+	"github.com/adelvecchio/spotify-playlist-sorter/internal/planner"
 )
 
-// SorterService generates sort plans for organizing tracks into playlists
+// planTTL bounds how long a previewed plan can still be executed.
+const planTTL = 30 * time.Minute
+
+// SorterService generates sort plans and keeps the latest one per user for execution.
 type SorterService struct {
 	libraryService *LibraryService
+
+	mu    sync.Mutex
+	plans map[string]*domain.SortPlan // userID -> latest plan
 }
 
-// NewSorterService creates a new sorter service
 func NewSorterService(libraryService *LibraryService) *SorterService {
-	return &SorterService{
-		libraryService: libraryService,
-	}
+	return &SorterService{libraryService: libraryService, plans: map[string]*domain.SortPlan{}}
 }
 
-// GenerateSortPlan creates a sort plan based on library analysis
-func (s *SorterService) GenerateSortPlan(ctx context.Context, analysis *LibraryAnalysis, userID string, dryRun bool, enabledGroups map[string]bool) (*domain.SortPlan, error) {
-	log.Info().Str("userID", userID).Bool("dryRun", dryRun).Int("enabledGroups", len(enabledGroups)).Msg("Generating sort plan")
+// GeneratePlan computes a plan from the (cached) library and remembers it for execution.
+func (s *SorterService) GeneratePlan(ctx context.Context, client *spotify.Client, userID string,
+	opts domain.PlanOptions, dryRun, refresh bool) (*domain.SortPlan, *Snapshot, error) {
 
-	plan := &domain.SortPlan{
-		ID:                  uuid.New().String(),
-		CreatedAt:           time.Now(),
-		DryRun:              dryRun,
-		TotalLikedTracks:    len(analysis.Tracks),
-		TracksToAdd:         []domain.TrackMove{},
-		TracksToRemove:      []domain.TrackMove{},
-		PlaylistsToCreate:   []string{},
-		UncategorizedTracks: []domain.Track{},
-		GenreStats:          []domain.GenreStat{},
-		EnabledGroups:       enabledGroups,
+	snap, err := s.libraryService.Snapshot(ctx, client, userID, refresh)
+	if err != nil {
+		return nil, nil, err
 	}
-
-	// Build genre to playlist mapping (with grouping awareness)
-	genreToPlaylist := s.libraryService.BuildGenreToPlaylistMap(analysis.Playlists, userID, enabledGroups)
-
-	// Track which genres need new playlists
-	neededGenres := make(map[string]bool)
-
-	// Build playlist name lookup
-	playlistNames := make(map[string]string)
-	for _, p := range analysis.Playlists {
-		playlistNames[p.ID] = p.Name
-	}
-
-	// Process each track
-	for _, track := range analysis.Tracks {
-		if track.PrimaryGenre == "" {
-			// No genre found - goes to uncategorized
-			plan.UncategorizedTracks = append(plan.UncategorizedTracks, track)
-			continue
-		}
-
-		// Apply grouping if enabled for this genre's parent
-		effectiveGenre := genre.ApplyGrouping(track.PrimaryGenre, enabledGroups)
-		normalizedGenre := genre.NormalizeGenre(effectiveGenre)
-		targetPlaylist, exists := genreToPlaylist[normalizedGenre]
-
-		if !exists {
-			// Need to create new playlist for this genre (use effective genre, not original)
-			neededGenres[effectiveGenre] = true
-		}
-
-		// Check if track is already in the correct playlist
-		inCorrectPlaylist := false
-		if exists {
-			for _, playlistID := range track.InPlaylists {
-				if playlistID == targetPlaylist.ID {
-					inCorrectPlaylist = true
-					break
-				}
-			}
-		}
-
-		// If not in correct playlist, need to add
-		if !inCorrectPlaylist {
-			artistName := ""
-			if len(track.Artists) > 0 {
-				artistName = track.Artists[0].Name
-			}
-
-			toPlaylistID := ""
-			toPlaylistName := effectiveGenre
-			if exists {
-				toPlaylistID = targetPlaylist.ID
-				toPlaylistName = targetPlaylist.Name
-			}
-
-			reason := "Song belongs to this genre"
-			if effectiveGenre != track.PrimaryGenre {
-				reason = fmt.Sprintf("Song genre '%s' grouped into '%s'", track.PrimaryGenre, effectiveGenre)
-			}
-
-			plan.TracksToAdd = append(plan.TracksToAdd, domain.TrackMove{
-				TrackID:          track.ID,
-				TrackName:        track.Name,
-				ArtistName:       artistName,
-				AlbumImage:       track.AlbumImage,
-				Genre:            track.PrimaryGenre,
-				FromPlaylist:     "",
-				FromPlaylistName: "",
-				ToPlaylist:       toPlaylistID,
-				ToPlaylistName:   toPlaylistName,
-				Reason:           reason,
-			})
-		}
-
-		// Check if track is in wrong managed playlists
-		for _, playlistID := range track.InPlaylists {
-			// Find the playlist
-			var playlist *domain.Playlist
-			for i := range analysis.Playlists {
-				if analysis.Playlists[i].ID == playlistID {
-					playlist = &analysis.Playlists[i]
-					break
-				}
-			}
-
-			if playlist == nil || !playlist.ManagedByApp || playlist.OwnerID != userID {
-				continue
-			}
-
-			// Apply grouping to both playlist and track genres for comparison
-			playlistEffectiveGenre := genre.ApplyGrouping(playlist.AssignedGenre, enabledGroups)
-			playlistGenreNorm := genre.NormalizeGenre(playlistEffectiveGenre)
-			trackEffectiveGenre := genre.ApplyGrouping(track.PrimaryGenre, enabledGroups)
-			trackGenreNorm := genre.NormalizeGenre(trackEffectiveGenre)
-
-			// Check if this playlist is the correct target playlist for this track
-			isTargetPlaylist := exists && targetPlaylist != nil && playlist.ID == targetPlaylist.ID
-
-			// Remove track if it's in the wrong playlist (genres don't match after grouping)
-			// and it's not already in the correct target playlist
-			if playlistGenreNorm != trackGenreNorm && !isTargetPlaylist {
-				// Track is in wrong playlist
-				artistName := ""
-				if len(track.Artists) > 0 {
-					artistName = track.Artists[0].Name
-				}
-
-				plan.TracksToRemove = append(plan.TracksToRemove, domain.TrackMove{
-					TrackID:          track.ID,
-					TrackName:        track.Name,
-					ArtistName:       artistName,
-					AlbumImage:       track.AlbumImage,
-					Genre:            track.PrimaryGenre,
-					FromPlaylist:     playlist.ID,
-					FromPlaylistName: playlist.Name,
-					ToPlaylist:       "",
-					ToPlaylistName:   "",
-					Reason:           fmt.Sprintf("Song genre (%s) doesn't match playlist (%s)", trackEffectiveGenre, playlistEffectiveGenre),
-				})
-			}
+	if len(opts.ReworkPlaylistIDs) > 0 {
+		if err := s.libraryService.LoadPlaylists(ctx, client, snap, opts.ReworkPlaylistIDs); err != nil {
+			return nil, nil, err
 		}
 	}
 
-	// Add needed genres to playlists to create
-	for genreName := range neededGenres {
-		plan.PlaylistsToCreate = append(plan.PlaylistsToCreate, genreName)
-	}
+	plan := planner.Build(snap.PlannerInput(), opts)
+	plan.DryRun = dryRun
 
-	// Generate genre statistics
-	genreCounts := make(map[string]int)
-	for _, track := range analysis.Tracks {
-		if track.PrimaryGenre != "" {
-			genreCounts[track.PrimaryGenre]++
-		}
-	}
-
-	for genreName, count := range genreCounts {
-		normalizedGenre := genre.NormalizeGenre(genreName)
-		playlist, exists := genreToPlaylist[normalizedGenre]
-
-		stat := domain.GenreStat{
-			Genre:      genreName,
-			TrackCount: count,
-			IsNew:      !exists,
-		}
-
-		if exists {
-			stat.PlaylistID = playlist.ID
-		}
-
-		plan.GenreStats = append(plan.GenreStats, stat)
-	}
+	s.mu.Lock()
+	s.plans[userID] = plan
+	s.mu.Unlock()
 
 	log.Info().
-		Int("tracksToAdd", len(plan.TracksToAdd)).
-		Int("tracksToRemove", len(plan.TracksToRemove)).
-		Int("playlistsToCreate", len(plan.PlaylistsToCreate)).
-		Int("uncategorized", len(plan.UncategorizedTracks)).
+		Str("userID", userID).
+		Str("planID", plan.ID).
+		Int("pool", plan.TotalPoolTracks).
+		Int("buckets", len(plan.GenreStats)).
+		Int("add", len(plan.TracksToAdd)).
+		Int("remove", len(plan.TracksToRemove)).
+		Int("collapse", len(plan.DuplicatesToCollapse)).
+		Int("create", len(plan.PlaylistsToCreate)).
+		Int("adopt", len(plan.PlaylistsToAdopt)).
+		Int("delete", len(plan.PlaylistsToDelete)).
 		Msg("Sort plan generated")
-
-	return plan, nil
+	return plan, snap, nil
 }
 
-// ValidateSortPlan checks if a sort plan is valid
-func (s *SorterService) ValidateSortPlan(plan *domain.SortPlan) error {
-	if plan == nil {
-		return fmt.Errorf("sort plan is nil")
+// TakePlan returns the user's stored plan if it matches planID and is still fresh, and forgets it.
+func (s *SorterService) TakePlan(userID, planID string) (*domain.SortPlan, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	plan, ok := s.plans[userID]
+	if !ok || plan.ID != planID || time.Since(plan.CreatedAt) > planTTL {
+		return nil, false
 	}
-
-	if plan.ID == "" {
-		return fmt.Errorf("sort plan ID is empty")
-	}
-
-	// Add more validation as needed
-	return nil
+	delete(s.plans, userID)
+	return plan, true
 }

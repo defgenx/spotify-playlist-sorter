@@ -8,75 +8,92 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 
-	"github.com/adelvecchio/spotify-playlist-sorter/internal/api/middleware"
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/service"
+	"github.com/adelvecchio/spotify-playlist-sorter/internal/session"
 	spotifyClient "github.com/adelvecchio/spotify-playlist-sorter/internal/spotify"
 )
 
-// LibraryHandler handles library endpoints
+const maxAssessPlaylists = 100
+
+// LibraryHandler serves library analysis and playlist assessment.
 type LibraryHandler struct {
 	spotifyClient  *spotifyClient.Client
+	sessionStore   *session.Store
 	libraryService *service.LibraryService
 }
 
-// NewLibraryHandler creates a new library handler
-func NewLibraryHandler(spotifyClient *spotifyClient.Client, libraryService *service.LibraryService) *LibraryHandler {
-	return &LibraryHandler{
-		spotifyClient:  spotifyClient,
-		libraryService: libraryService,
-	}
+func NewLibraryHandler(spotifyClient *spotifyClient.Client, sessionStore *session.Store, libraryService *service.LibraryService) *LibraryHandler {
+	return &LibraryHandler{spotifyClient: spotifyClient, sessionStore: sessionStore, libraryService: libraryService}
 }
 
-// GetAnalysis analyzes the user's library
+// GetAnalysis analyzes the user's liked songs. ?refresh=true bypasses the library cache.
 func (h *LibraryHandler) GetAnalysis(c *gin.Context) {
-	userID, exists := middleware.GetUserID(c)
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "Not authenticated",
-		})
-		return
-	}
-
-	sess, exists := middleware.GetSession(c)
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "No session found",
-		})
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
 	defer cancel()
-
-	// Create Spotify client with token refresh
-	tokenSource := h.spotifyClient.TokenSource(ctx, sess.Token)
-	token, err := tokenSource.Token()
-	if err != nil {
-		log.Error().Err(err).Msg("Failed to refresh token")
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error": "Failed to refresh token",
-		})
+	userID, client, ok := userClient(c, ctx, h.spotifyClient, h.sessionStore)
+	if !ok {
 		return
 	}
 
-	client := h.spotifyClient.NewSpotifyClient(ctx, token)
-
-	// Analyze library
-	log.Info().Str("userID", userID).Msg("Starting library analysis")
-	analysis, err := h.libraryService.AnalyzeLibrary(ctx, client, userID)
+	snap, err := h.libraryService.Snapshot(ctx, client, userID, c.Query("refresh") == "true")
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to analyze library")
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error": "Failed to analyze library: " + err.Error(),
-		})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to analyze library: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, snap.Analysis())
+}
+
+// ListPlaylists returns the user's playlists without their tracks.
+func (h *LibraryHandler) ListPlaylists(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
+	defer cancel()
+	userID, client, ok := userClient(c, ctx, h.spotifyClient, h.sessionStore)
+	if !ok {
 		return
 	}
 
-	log.Info().
-		Str("userID", userID).
-		Int("totalTracks", analysis.TotalLikedSongs).
-		Int("playlists", len(analysis.Playlists)).
-		Msg("Library analysis complete")
+	snap, err := h.libraryService.Snapshot(ctx, client, userID, c.Query("refresh") == "true")
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load playlists: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"userId": userID, "playlists": snap.Analysis().Playlists})
+}
 
-	c.JSON(http.StatusOK, analysis)
+type assessRequest struct {
+	PlaylistIDs []string `json:"playlistIds" binding:"required"`
+}
+
+// AssessPlaylists loads the given playlists and describes their genre make-up.
+func (h *LibraryHandler) AssessPlaylists(c *gin.Context) {
+	var req assessRequest
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.PlaylistIDs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "playlistIds is required"})
+		return
+	}
+	if len(req.PlaylistIDs) > maxAssessPlaylists {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "too many playlists; assess at most 100 at a time"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Minute)
+	defer cancel()
+	userID, client, ok := userClient(c, ctx, h.spotifyClient, h.sessionStore)
+	if !ok {
+		return
+	}
+
+	snap, err := h.libraryService.Snapshot(ctx, client, userID, false)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to assess playlists: " + err.Error()})
+		return
+	}
+	// Some playlists (e.g. Spotify-curated ones) cannot be read by apps; assess the rest.
+	warning := ""
+	if err := h.libraryService.LoadPlaylists(ctx, client, snap, req.PlaylistIDs); err != nil {
+		log.Warn().Err(err).Msg("Some playlists could not be loaded")
+		warning = err.Error()
+	}
+	c.JSON(http.StatusOK, gin.H{"assessments": snap.Assess(req.PlaylistIDs), "warning": warning})
 }

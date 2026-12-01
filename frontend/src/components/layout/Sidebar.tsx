@@ -1,9 +1,10 @@
 import { NavLink } from 'react-router-dom';
-import { Home, Music2, GitCompare } from 'lucide-react';
+import { Home, Music2, GitCompare, ListMusic } from 'lucide-react';
 import { clsx } from 'clsx';
 
 const navigation = [
   { name: 'Dashboard', href: '/', icon: Home },
+  { name: 'Playlists', href: '/playlists', icon: ListMusic },
   { name: 'Genres', href: '/genres', icon: Music2 },
   { name: 'Changes', href: '/changes', icon: GitCompare },
 ];

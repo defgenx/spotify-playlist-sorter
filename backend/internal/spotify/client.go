@@ -4,10 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
-	"time"
 
-	"github.com/rs/zerolog/log"
 	"github.com/zmb3/spotify/v2"
 	spotifyauth "github.com/zmb3/spotify/v2/auth"
 	"golang.org/x/oauth2"
@@ -17,10 +14,9 @@ import (
 )
 
 type Client struct {
-	auth        *spotifyauth.Authenticator
-	rateLimiter *rate.Limiter
-	mu          sync.Mutex
-	clientID    string
+	auth         *spotifyauth.Authenticator
+	rateLimiter  *rate.Limiter
+	clientID     string
 	clientSecret string
 }
 
@@ -58,7 +54,8 @@ func (c *Client) Exchange(ctx context.Context, code string) (*oauth2.Token, erro
 
 func (c *Client) NewSpotifyClient(ctx context.Context, token *oauth2.Token) *spotify.Client {
 	httpClient := c.auth.Client(ctx, token)
-	return spotify.New(httpClient)
+	// WithRetry makes the SDK honour Spotify's 429 Retry-After instead of failing the request.
+	return spotify.New(httpClient, spotify.WithRetry(true))
 }
 
 func (c *Client) TokenSource(ctx context.Context, token *oauth2.Token) oauth2.TokenSource {
@@ -157,11 +154,13 @@ func (c *Client) FetchAllPlaylists(ctx context.Context, client *spotify.Client, 
 				playlist.ImageURL = p.Images[0].URL
 			}
 
-			// Check if managed by our app
-			if strings.Contains(p.Description, domain.ManagedTag) {
+			if managed, genre := domain.ParseManagedDescription(p.Description); managed {
 				playlist.ManagedByApp = true
-				// Extract genre from name (assumes format "Genre Name")
-				playlist.AssignedGenre = extractGenreFromName(p.Name)
+				playlist.AssignedGenre = genre
+				if genre == "" {
+					// Playlists created before the genre marker existed are named after their genre.
+					playlist.AssignedGenre = strings.ToLower(strings.TrimSpace(p.Name))
+				}
 			}
 
 			allPlaylists = append(allPlaylists, playlist)
@@ -176,10 +175,20 @@ func (c *Client) FetchAllPlaylists(ctx context.Context, client *spotify.Client, 
 	return allPlaylists, nil
 }
 
-// FetchPlaylistTracks fetches all tracks from a playlist
-func (c *Client) FetchPlaylistTracks(ctx context.Context, client *spotify.Client, playlistID string) ([]string, error) {
-	var trackIDs []string
-	limit := 50
+// PlaylistItems is the content of a playlist as the sorter sees it.
+type PlaylistItems struct {
+	// TrackIDs keeps playlist order and repeats.
+	TrackIDs []string
+	Tracks   []domain.Track
+	// Unmovable counts local files and podcast episodes.
+	Unmovable int
+}
+
+// FetchPlaylistTracks fetches every item of a playlist.
+func (c *Client) FetchPlaylistTracks(ctx context.Context, client *spotify.Client, playlistID string) (*PlaylistItems, error) {
+	items := &PlaylistItems{}
+	seen := map[string]bool{}
+	limit := 100
 	offset := 0
 
 	for {
@@ -193,8 +202,16 @@ func (c *Client) FetchPlaylistTracks(ctx context.Context, client *spotify.Client
 		}
 
 		for _, item := range page.Items {
-			if item.Track.Track != nil {
-				trackIDs = append(trackIDs, item.Track.Track.ID.String())
+			t := item.Track.Track
+			if t == nil || t.ID == "" || item.IsLocal {
+				items.Unmovable++
+				continue
+			}
+			id := t.ID.String()
+			items.TrackIDs = append(items.TrackIDs, id)
+			if !seen[id] {
+				seen[id] = true
+				items.Tracks = append(items.Tracks, convertFullTrack(t))
 			}
 		}
 
@@ -204,7 +221,7 @@ func (c *Client) FetchPlaylistTracks(ctx context.Context, client *spotify.Client
 		offset += limit
 	}
 
-	return trackIDs, nil
+	return items, nil
 }
 
 // BatchFetchArtists fetches artists in batches of 50
@@ -237,14 +254,23 @@ func (c *Client) BatchFetchArtists(ctx context.Context, client *spotify.Client, 
 	return result, nil
 }
 
-// CreatePlaylist creates a new playlist
+// CreatePlaylist creates a new playlist; description must already carry the managed tags.
 func (c *Client) CreatePlaylist(ctx context.Context, client *spotify.Client, userID, name, description string, public bool) (*spotify.FullPlaylist, error) {
 	if err := c.withRateLimit(ctx); err != nil {
 		return nil, err
 	}
+	return client.CreatePlaylistForUser(ctx, userID, name, description, public, false)
+}
 
-	fullDescription := description + " " + domain.ManagedTag
-	return client.CreatePlaylistForUser(ctx, userID, name, fullDescription, public, false)
+// UpdatePlaylistDescription replaces a playlist's description.
+func (c *Client) UpdatePlaylistDescription(ctx context.Context, client *spotify.Client, playlistID, description string) error {
+	if err := c.withRateLimit(ctx); err != nil {
+		return err
+	}
+	if err := client.ChangePlaylistDescription(ctx, spotify.ID(playlistID), description); err != nil {
+		return fmt.Errorf("failed to update playlist description: %w", err)
+	}
+	return nil
 }
 
 // AddTracksToPlaylist adds tracks in batches of 100
@@ -269,17 +295,17 @@ func (c *Client) AddTracksToPlaylist(ctx context.Context, client *spotify.Client
 	return nil
 }
 
-// RemoveTracksFromPlaylist removes tracks from a playlist
+// RemoveTracksFromPlaylist removes every occurrence of the tracks, in batches of 100.
 func (c *Client) RemoveTracksFromPlaylist(ctx context.Context, client *spotify.Client, playlistID string, trackIDs []spotify.ID) error {
-	if err := c.withRateLimit(ctx); err != nil {
-		return err
+	for i := 0; i < len(trackIDs); i += 100 {
+		end := min(i+100, len(trackIDs))
+		if err := c.withRateLimit(ctx); err != nil {
+			return err
+		}
+		if _, err := client.RemoveTracksFromPlaylist(ctx, spotify.ID(playlistID), trackIDs[i:end]...); err != nil {
+			return fmt.Errorf("failed to remove tracks from playlist: %w", err)
+		}
 	}
-
-	_, err := client.RemoveTracksFromPlaylist(ctx, spotify.ID(playlistID), trackIDs...)
-	if err != nil {
-		return fmt.Errorf("failed to remove tracks from playlist: %w", err)
-	}
-
 	return nil
 }
 
@@ -306,79 +332,27 @@ func (c *Client) DeletePlaylist(ctx context.Context, client *spotify.Client, pla
 	return nil
 }
 
-// Helper functions
-
 func convertSavedTrack(st spotify.SavedTrack) domain.Track {
+	t := convertFullTrack(&st.FullTrack)
+	t.Liked = true
+	return t
+}
+
+func convertFullTrack(ft *spotify.FullTrack) domain.Track {
 	track := domain.Track{
-		ID:       st.ID.String(),
-		Name:     st.Name,
-		Duration: int(st.Duration),
+		ID:        ft.ID.String(),
+		Name:      ft.Name,
+		Duration:  int(ft.Duration),
+		AlbumName: ft.Album.Name,
 	}
-
-	if st.Album.Name != "" {
-		track.AlbumName = st.Album.Name
+	if len(ft.Album.Images) > 0 {
+		track.AlbumImage = ft.Album.Images[0].URL
 	}
-
-	if len(st.Album.Images) > 0 {
-		track.AlbumImage = st.Album.Images[0].URL
-	}
-
-	for _, a := range st.Artists {
+	for _, a := range ft.Artists {
 		track.Artists = append(track.Artists, domain.Artist{
 			ID:   a.ID.String(),
 			Name: a.Name,
 		})
 	}
-
 	return track
-}
-
-func extractGenreFromName(name string) string {
-	// For now, assume the playlist name IS the genre
-	// Could add more sophisticated matching later
-	return strings.ToLower(strings.TrimSpace(name))
-}
-
-// HandleRateLimitError checks if an error is a rate limit error and waits
-func HandleRateLimitError(err error) (bool, time.Duration) {
-	if err == nil {
-		return false, 0
-	}
-
-	// Check for 429 status
-	if strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "rate limit") {
-		// Default retry after 30 seconds
-		log.Warn().Msg("Rate limited by Spotify API, waiting 30 seconds")
-		return true, 30 * time.Second
-	}
-
-	return false, 0
-}
-
-// WithRetry wraps an operation with retry logic for rate limiting
-func WithRetry(ctx context.Context, maxRetries int, fn func() error) error {
-	var lastErr error
-
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		err := fn()
-		if err == nil {
-			return nil
-		}
-
-		lastErr = err
-
-		isRateLimited, waitTime := HandleRateLimitError(err)
-		if !isRateLimited {
-			return err
-		}
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(waitTime):
-			continue
-		}
-	}
-
-	return lastErr
 }

@@ -19,15 +19,15 @@ const (
 type ProgressPhase string
 
 const (
-	PhaseFetchingLikedSongs  ProgressPhase = "fetching_liked_songs"
-	PhaseFetchingPlaylists   ProgressPhase = "fetching_playlists"
-	PhaseFetchingArtists     ProgressPhase = "fetching_artists"
-	PhaseAnalyzing           ProgressPhase = "analyzing"
-	PhaseGeneratingPlan      ProgressPhase = "generating_plan"
-	PhaseCreatingPlaylists   ProgressPhase = "creating_playlists"
-	PhaseAddingTracks        ProgressPhase = "adding_tracks"
-	PhaseRemovingTracks      ProgressPhase = "removing_tracks"
-	PhaseComplete            ProgressPhase = "complete"
+	PhaseFetchingLikedSongs ProgressPhase = "fetching_liked_songs"
+	PhaseFetchingPlaylists  ProgressPhase = "fetching_playlists"
+	PhaseFetchingArtists    ProgressPhase = "fetching_artists"
+	PhaseAnalyzing          ProgressPhase = "analyzing"
+	PhaseGeneratingPlan     ProgressPhase = "generating_plan"
+	PhaseCreatingPlaylists  ProgressPhase = "creating_playlists"
+	PhaseAddingTracks       ProgressPhase = "adding_tracks"
+	PhaseRemovingTracks     ProgressPhase = "removing_tracks"
+	PhaseComplete           ProgressPhase = "complete"
 )
 
 // ProgressEvent represents a progress update event

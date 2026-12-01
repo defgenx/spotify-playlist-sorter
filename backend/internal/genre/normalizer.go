@@ -126,30 +126,67 @@ func uniqueWords(words []string) []string {
 	return result
 }
 
-// ExtractPrimaryGenre extracts the primary genre from a list of genres
-// Uses a simple heuristic: prefer specific genres over generic ones
-func ExtractPrimaryGenre(genres []string) string {
-	if len(genres) == 0 {
-		return ""
-	}
+// genericGenres are umbrella labels; a more specific genre wins over them on a tie.
+var genericGenres = map[string]bool{
+	"pop":         true,
+	"rock":        true,
+	"electronic":  true,
+	"indie":       true,
+	"alternative": true,
+}
 
-	// Generic genres to deprioritize
-	genericGenres := map[string]bool{
-		"pop":           true,
-		"rock":          true,
-		"electronic":    true,
-		"indie":         true,
-		"alternative":   true,
+// PrimaryGenre picks one genre for a track from its artists' genre lists, ordered
+// primary artist first. The result is deterministic for a given input.
+func PrimaryGenre(artistGenres [][]string) string {
+	type candidate struct {
+		original   string
+		score      int
+		firstIndex int
 	}
-
-	// First pass: look for specific genres
-	for _, genre := range genres {
-		normalized := NormalizeGenre(genre)
-		if !genericGenres[normalized] {
-			return genre
+	candidates := make(map[string]*candidate)
+	order := 0
+	for i, genres := range artistGenres {
+		weight := 1
+		if i == 0 {
+			weight = 2
+		}
+		for _, g := range genres {
+			key := NormalizeGenre(g)
+			if key == "" {
+				continue
+			}
+			c, ok := candidates[key]
+			if !ok {
+				c = &candidate{original: g, firstIndex: order}
+				candidates[key] = c
+			}
+			c.score += weight
+			order++
 		}
 	}
 
-	// If all are generic or no specific found, return first
-	return genres[0]
+	var best *candidate
+	for key, c := range candidates {
+		if best == nil {
+			best = c
+			continue
+		}
+		bestKey := NormalizeGenre(best.original)
+		switch {
+		case c.score != best.score:
+			if c.score > best.score {
+				best = c
+			}
+		case genericGenres[key] != genericGenres[bestKey]:
+			if !genericGenres[key] {
+				best = c
+			}
+		case c.firstIndex < best.firstIndex:
+			best = c
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.original
 }
