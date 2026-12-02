@@ -44,7 +44,7 @@ func targetID(r *run, m domain.TrackMove) string {
 }
 
 // ExecuteSortPlan applies the plan in an order that never loses a track:
-// create → adopt → add → remove → collapse duplicates → delete emptied playlists.
+// create → adopt → update details → add → remove → collapse duplicates → delete emptied playlists.
 func (s *ExecutorService) ExecuteSortPlan(ctx context.Context, client *spotify.Client, plan *domain.SortPlan, userID string) (*domain.ExecutionResult, error) {
 	log.Info().Str("planID", plan.ID).Str("userID", userID).Msg("Executing sort plan")
 	r := &run{
@@ -62,6 +62,7 @@ func (s *ExecutorService) ExecuteSortPlan(ctx context.Context, client *spotify.C
 
 	s.createPlaylists(ctx, client, plan, userID, r)
 	s.adoptPlaylists(ctx, client, plan, userID, r)
+	s.updatePlaylists(ctx, client, plan, userID, r)
 	s.addTracks(ctx, client, plan.TracksToAdd, userID, r)
 	s.removeTracks(ctx, client, plan.TracksToRemove, userID, r)
 	s.collapseDuplicates(ctx, client, plan.DuplicatesToCollapse, userID, r)
@@ -73,8 +74,8 @@ func (s *ExecutorService) ExecuteSortPlan(ctx context.Context, client *spotify.C
 	r.result.Success = len(r.result.Errors) == 0
 
 	res := r.result
-	msg := fmt.Sprintf("Sort complete: %d playlists created, %d adopted, %d deleted, %d tracks added, %d removed, %d duplicates cleaned",
-		res.PlaylistsCreated, res.PlaylistsAdopted, res.PlaylistsDeleted, res.TracksAdded, res.TracksRemoved, res.DuplicatesRemoved)
+	msg := fmt.Sprintf("Sort complete: %d playlists created, %d adopted, %d updated, %d deleted, %d tracks added, %d removed, %d duplicates cleaned",
+		res.PlaylistsCreated, res.PlaylistsAdopted, res.PlaylistsUpdated, res.PlaylistsDeleted, res.TracksAdded, res.TracksRemoved, res.DuplicatesRemoved)
 	if !res.Success {
 		msg += fmt.Sprintf(" (%d errors)", len(res.Errors))
 	}
@@ -107,6 +108,17 @@ func (s *ExecutorService) adoptPlaylists(ctx context.Context, client *spotify.Cl
 			continue
 		}
 		r.result.PlaylistsAdopted++
+	}
+}
+
+func (s *ExecutorService) updatePlaylists(ctx context.Context, client *spotify.Client, plan *domain.SortPlan, userID string, r *run) {
+	for _, u := range plan.PlaylistsToUpdate {
+		s.broadcaster.SendInfo(userID, fmt.Sprintf("Updating details of %s", u.PlaylistName))
+		if err := s.spotifyClient.UpdatePlaylistDetails(ctx, client, u.PlaylistID, u.Name, u.Description); err != nil {
+			r.fail("update_playlist", u.PlaylistID, "", err)
+			continue
+		}
+		r.result.PlaylistsUpdated++
 	}
 }
 

@@ -36,6 +36,9 @@ func (s *SorterService) GeneratePlan(ctx context.Context, client *spotify.Client
 		return nil, nil, err
 	}
 	load := append(append([]string{}, opts.ReworkPlaylistIDs...), opts.KeepPlaylistIDs...)
+	for _, r := range opts.KeepRules {
+		load = append(load, r.PlaylistID)
+	}
 	if opts.ReworkAll {
 		load = append(load, snap.OwnedPlaylistIDs()...)
 	}

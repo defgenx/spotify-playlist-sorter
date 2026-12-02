@@ -8,6 +8,15 @@ type Config struct {
 	Server  ServerConfig
 	Spotify SpotifyConfig
 	Session SessionConfig
+	Genres  GenreConfig
+}
+
+// GenreConfig controls genre inference for artists Spotify has no genres for (docs/SORTING.md).
+type GenreConfig struct {
+	// External enables lookups on Deezer (and Last.fm when LastFMAPIKey is set).
+	External     bool   `env:"GENRE_INFERENCE_EXTERNAL" envDefault:"true"`
+	LastFMAPIKey string `env:"LASTFM_API_KEY"`
+	CacheFile    string `env:"GENRE_CACHE_FILE" envDefault:"data/genre-cache.json"`
 }
 
 type ServerConfig struct {

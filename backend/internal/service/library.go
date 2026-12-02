@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/zmb3/spotify/v2"
 
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/domain"
+	"github.com/adelvecchio/spotify-playlist-sorter/internal/enrich"
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/genre"
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/planner"
 	spotifyClient "github.com/adelvecchio/spotify-playlist-sorter/internal/spotify"
@@ -32,6 +35,10 @@ type LibraryService struct {
 	// Artist genres are global facts, shared across users for the process lifetime.
 	artistMu     sync.RWMutex
 	artistGenres map[string][]string
+	artistSource map[string]string // inference source; absent when Spotify provided the genres
+	inferTried   map[string]bool   // genre-less artists already run through the enricher
+
+	enricher *enrich.Enricher // nil disables inference
 }
 
 // Snapshot is one user's library as last fetched from Spotify.
@@ -56,12 +63,15 @@ type LibraryAnalysis struct {
 	FetchedAt           time.Time                    `json:"fetchedAt"`
 }
 
-func NewLibraryService(client *spotifyClient.Client, broadcaster *sse.Broadcaster) *LibraryService {
+func NewLibraryService(client *spotifyClient.Client, broadcaster *sse.Broadcaster, enricher *enrich.Enricher) *LibraryService {
 	return &LibraryService{
 		spotifyClient: client,
 		broadcaster:   broadcaster,
 		snapshots:     map[string]*Snapshot{},
 		artistGenres:  map[string][]string{},
+		artistSource:  map[string]string{},
+		inferTried:    map[string]bool{},
+		enricher:      enricher,
 	}
 }
 
@@ -239,6 +249,8 @@ func (s *LibraryService) resolveGenresLocked(ctx context.Context, client *spotif
 		s.artistMu.Unlock()
 	}
 
+	s.inferGenresLocked(ctx, client, snap)
+
 	s.artistMu.RLock()
 	defer s.artistMu.RUnlock()
 	apply := func(t *domain.Track) {
@@ -251,11 +263,19 @@ func (s *LibraryService) resolveGenresLocked(ctx context.Context, client *spotif
 		}
 		t.Artists = artists
 		t.PrimaryGenre = genre.PrimaryGenre(lists)
+		t.GenreSource = ""
+		for _, a := range artists {
+			if slices.Contains(a.Genres, t.PrimaryGenre) {
+				t.GenreSource = s.artistSource[a.ID]
+				break
+			}
+		}
 	}
 	for id, t := range snap.tracks {
 		apply(&t)
 		snap.tracks[id] = t
 	}
+	inferFromPlaylists(snap)
 	for i := range snap.likedTracks {
 		snap.likedTracks[i] = snap.tracks[snap.likedTracks[i].ID]
 	}
@@ -315,4 +335,148 @@ func (snap *Snapshot) Assess(ids []string) []domain.PlaylistAssessment {
 		liked[t.ID] = true
 	}
 	return planner.Assess(selected, in.Tracks, liked)
+}
+
+// inferGenresLocked runs the enricher on artists Spotify returned no genres for. Failures only
+// leave those artists genre-less; they never fail the library load.
+func (s *LibraryService) inferGenresLocked(ctx context.Context, client *spotify.Client, snap *Snapshot) {
+	if s.enricher == nil {
+		return
+	}
+	known := enrich.Known{ByName: map[string][]string{}, Vocabulary: map[string]bool{}}
+	for _, g := range genre.KnownGenres() {
+		known.Vocabulary[g] = true
+	}
+	targets := map[string]*enrich.Artist{}
+
+	s.artistMu.RLock()
+	for _, t := range snap.tracks {
+		for _, a := range t.Artists {
+			if a.ID == "" {
+				continue
+			}
+			g := s.artistGenres[a.ID]
+			if len(g) > 0 {
+				if s.artistSource[a.ID] == "" {
+					known.ByName[enrich.NameKey(a.Name)] = g
+					for _, x := range g {
+						known.Vocabulary[strings.ToLower(x)] = true
+					}
+				}
+				continue
+			}
+			if s.inferTried[a.ID] {
+				continue
+			}
+			target := targets[a.ID]
+			if target == nil {
+				target = &enrich.Artist{ID: a.ID, Name: a.Name}
+				targets[a.ID] = target
+			}
+			for _, o := range t.Artists {
+				if o.ID != a.ID && len(s.artistGenres[o.ID]) > 0 && s.artistSource[o.ID] == "" {
+					target.Collaborators = append(target.Collaborators, s.artistGenres[o.ID])
+				}
+			}
+		}
+	}
+	s.artistMu.RUnlock()
+	if len(targets) == 0 {
+		return
+	}
+
+	list := make([]enrich.Artist, 0, len(targets))
+	for _, id := range slices.Sorted(maps.Keys(targets)) {
+		list = append(list, *targets[id])
+	}
+	s.broadcaster.SendProgress(snap.userID, sse.PhaseFetchingArtists, 0, len(list),
+		fmt.Sprintf("Finding genres for %d artists from similar artists...", len(list)))
+	related := func(ctx context.Context, id string) ([]spotify.FullArtist, error) {
+		return s.spotifyClient.RelatedArtists(ctx, client, id)
+	}
+	results := s.enricher.Infer(ctx, list, known, related, func(done, total int) {
+		if done%10 == 0 || done == total {
+			s.broadcaster.SendProgress(snap.userID, sse.PhaseFetchingArtists, done, total,
+				fmt.Sprintf("Finding genres from similar artists: %d/%d", done, total))
+		}
+	})
+
+	found := 0
+	s.artistMu.Lock()
+	for id, r := range results {
+		s.inferTried[id] = true
+		if len(r.Genres) > 0 {
+			s.artistGenres[id] = r.Genres
+			s.artistSource[id] = r.Source
+			found++
+		}
+	}
+	s.artistMu.Unlock()
+	log.Info().Int("artists", len(list)).Int("resolved", len(results)).Int("found", found).Msg("Genre inference done")
+}
+
+// Playlist-based inference thresholds: a playlist votes only when enough of its tracks agree.
+const (
+	playlistMinGenred = 5
+	playlistMinShare  = 0.5
+)
+
+// inferFromPlaylists gives each still genre-less track the dominant genre family of the loaded
+// playlists that hold it; your own curation is the last signal left.
+func inferFromPlaylists(snap *Snapshot) {
+	dominant := map[string]string{}
+	for _, p := range snap.playlists {
+		if !p.TracksLoaded {
+			continue
+		}
+		counts := map[string]int{}
+		n := 0
+		for _, id := range p.TrackIDs {
+			if g := snap.tracks[id].PrimaryGenre; g != "" {
+				counts[genre.GetParentGenre(g)]++
+				n++
+			}
+		}
+		if n < playlistMinGenred {
+			continue
+		}
+		best := ""
+		for _, f := range slices.Sorted(maps.Keys(counts)) {
+			if counts[f] > counts[best] {
+				best = f
+			}
+		}
+		if float64(counts[best]) >= playlistMinShare*float64(n) {
+			dominant[p.ID] = best
+		}
+	}
+
+	votes := map[string]map[string]int{}
+	for _, p := range snap.playlists {
+		f, ok := dominant[p.ID]
+		if !ok {
+			continue
+		}
+		for _, id := range p.TrackIDs {
+			if snap.tracks[id].PrimaryGenre != "" {
+				continue
+			}
+			if votes[id] == nil {
+				votes[id] = map[string]int{}
+			}
+			votes[id][f]++
+		}
+	}
+	for id, v := range votes {
+		best := ""
+		for _, f := range slices.Sorted(maps.Keys(v)) {
+			if v[f] > v[best] {
+				best = f
+			}
+		}
+		t := snap.tracks[id]
+		t.PrimaryGenre = best
+		t.GenreSource = "your playlists"
+		snap.tracks[id] = t
+	}
 }

@@ -51,6 +51,18 @@ func ParseManagedDescription(description string) (managed bool, genre string) {
 	return true, ""
 }
 
+// MaxDescriptionLength is Spotify's cap on playlist descriptions, in characters.
+const MaxDescriptionLength = 300
+
+// TruncateDescription cuts s to at most n characters without splitting a UTF-8 sequence.
+func TruncateDescription(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return strings.TrimSpace(string(r[:max(n, 0)]))
+}
+
 // ManagedDescription builds the description written on playlists the app manages.
 // prefix is kept so adopting a user playlist preserves its existing text.
 func ManagedDescription(prefix, genre string) string {
@@ -61,9 +73,7 @@ func ManagedDescription(prefix, genre string) string {
 	if prefix == "" {
 		return tags
 	}
-	// Spotify caps descriptions at 300 characters; the tags must survive truncation.
-	if max := 300 - len(tags) - 1; len(prefix) > max {
-		prefix = strings.TrimSpace(prefix[:max])
-	}
+	// The tags must survive truncation.
+	prefix = TruncateDescription(prefix, MaxDescriptionLength-len([]rune(tags))-1)
 	return prefix + " " + tags
 }

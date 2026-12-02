@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Play, Layers, ListMusic, SlidersHorizontal, Trash2, Recycle, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, Play, Layers, ListMusic, SlidersHorizontal, Trash2, Recycle, CheckCircle2, Pencil } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
@@ -47,7 +47,7 @@ export function Changes() {
   const [planKey, setPlanKey] = useState('');
   const currentKey = JSON.stringify([
     ui.enabledGroups, ui.disabledPlaylists, ui.maxPlaylists, ui.minTracksPerPlaylist, ui.includeLikedSongs, ui.reworkPlaylistIds,
-    ui.reworkAll, ui.keepPlaylistIds,
+    ui.reworkAll, ui.keepPlaylistIds, ui.keepSettings, ui.familiesOnly,
   ]);
   const isStale = plan !== null && planKey !== currentKey;
 
@@ -174,6 +174,11 @@ export function Changes() {
             <div className="flex flex-wrap items-center gap-6">
               <Toggle checked={ui.includeLikedSongs} onChange={() => ui.setIncludeLikedSongs(!ui.includeLikedSongs)} label="Include Liked Songs" />
               <Toggle checked={ui.reworkAll} onChange={() => ui.setReworkAll(!ui.reworkAll)} label="Rework all my playlists" />
+              <Toggle
+                checked={ui.familiesOnly}
+                onChange={() => ui.setFamiliesOnly(!ui.familiesOnly)}
+                label="Main categories only (Rock, Pop, Electronic…)"
+              />
             </div>
             <div className="text-sm text-spotify-lightgray">
               {ui.reworkAll ? (
@@ -201,7 +206,7 @@ export function Changes() {
         </CardContent>
       </Card>
 
-      {suggestions.length > 0 && (
+      {suggestions.length > 0 && !ui.familiesOnly && (
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between">
@@ -254,7 +259,7 @@ export function Changes() {
               </h4>
             </div>
             <p className="text-sm text-spotify-lightgray">
-              {result.playlistsCreated} created · {result.playlistsAdopted} adopted · {result.playlistsDeleted} deleted ·{' '}
+              {result.playlistsCreated} created · {result.playlistsAdopted} adopted · {result.playlistsUpdated} updated · {result.playlistsDeleted} deleted ·{' '}
               {result.tracksAdded} tracks added · {result.tracksRemoved} removed · {result.duplicatesRemoved} duplicates cleaned
             </p>
             {result.errors.slice(0, 10).map((e, i) => (
@@ -283,6 +288,8 @@ export function Changes() {
               <Badge variant={ui.isDryRun ? 'success' : 'danger'}>{ui.isDryRun ? 'Preview Mode' : 'Live Mode'}</Badge>
               <span className="text-sm text-spotify-lightgray">
                 Sorting {plan.totalPoolTracks} distinct tracks ({plan.totalLikedTracks} liked)
+                {plan.inferredGenreTracks > 0 && ` · ${plan.inferredGenreTracks} genres found via similar artists`}
+                {plan.uncategorizedTracks.length > 0 && ` · ${plan.uncategorizedTracks.length} still unknown`}
               </span>
             </div>
             <Button
@@ -350,8 +357,29 @@ export function Changes() {
             </CardContent>
           </Card>
 
-          {(plan.playlistsToAdopt.length > 0 || plan.playlistsToDelete.length > 0) && (
+          {(plan.playlistsToAdopt.length > 0 || plan.playlistsToDelete.length > 0 || plan.playlistsToUpdate.length > 0) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {plan.playlistsToUpdate.length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <div className="flex items-center gap-2">
+                      <Pencil className="w-5 h-5 text-blue-400" />
+                      <CardTitle>Kept playlists to update</CardTitle>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-2 text-sm">
+                    {plan.playlistsToUpdate.map((u) => (
+                      <div key={u.playlistId}>
+                        <p className="text-white">
+                          {u.playlistName}
+                          {u.name && <span className="text-spotify-lightgray"> → renamed “{u.name}”</span>}
+                        </p>
+                        {u.description && <p className="text-xs text-spotify-lightgray truncate">Description: {u.description}</p>}
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              )}
               {plan.playlistsToAdopt.length > 0 && (
                 <Card>
                   <CardHeader>

@@ -3,11 +3,13 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 
+	"github.com/adelvecchio/spotify-playlist-sorter/internal/genre"
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/service"
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/session"
 	spotifyClient "github.com/adelvecchio/spotify-playlist-sorter/internal/spotify"
@@ -28,7 +30,7 @@ func NewLibraryHandler(spotifyClient *spotifyClient.Client, sessionStore *sessio
 
 // GetAnalysis analyzes the user's liked songs. ?refresh=true bypasses the library cache.
 func (h *LibraryHandler) GetAnalysis(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Minute)
 	defer cancel()
 	userID, client, ok := userClient(c, ctx, h.spotifyClient, h.sessionStore)
 	if !ok {
@@ -46,7 +48,7 @@ func (h *LibraryHandler) GetAnalysis(c *gin.Context) {
 
 // ListPlaylists returns the user's playlists without their tracks.
 func (h *LibraryHandler) ListPlaylists(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Minute)
 	defer cancel()
 	userID, client, ok := userClient(c, ctx, h.spotifyClient, h.sessionStore)
 	if !ok {
@@ -58,7 +60,13 @@ func (h *LibraryHandler) ListPlaylists(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load playlists: " + err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"userId": userID, "playlists": snap.Analysis().Playlists})
+	analysis := snap.Analysis()
+	c.JSON(http.StatusOK, gin.H{
+		"userId":    userID,
+		"playlists": analysis.Playlists,
+		"families":  genre.GetAllParentGenres(),
+		"genres":    genresByCount(analysis.GenreDistribution),
+	})
 }
 
 type assessRequest struct {
@@ -96,4 +104,19 @@ func (h *LibraryHandler) AssessPlaylists(c *gin.Context) {
 		warning = err.Error()
 	}
 	c.JSON(http.StatusOK, gin.H{"assessments": snap.Assess(req.PlaylistIDs), "warning": warning})
+}
+
+// genresByCount returns the library's genres, most frequent first.
+func genresByCount(dist map[string]int) []string {
+	out := make([]string, 0, len(dist))
+	for g := range dist {
+		out = append(out, g)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if dist[out[i]] != dist[out[j]] {
+			return dist[out[i]] > dist[out[j]]
+		}
+		return out[i] < out[j]
+	})
+	return out
 }

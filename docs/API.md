@@ -218,7 +218,7 @@ Analyze user's liked songs and detect genres.
 
 Lists the user's playlists (without tracks). `?refresh=true` re-fetches the library.
 
-**Response**: `{ "userId": "...", "playlists": [Playlist] }` — a playlist is reworkable when
+**Response**: `{ "userId": "...", "playlists": [Playlist], "families": [string], "genres": [string] }` (genre families and library genres, most frequent first, for the fill-genre picker) — a playlist is reworkable when
 `ownerId === userId`.
 
 #### `POST /api/playlists/assess`
@@ -251,6 +251,7 @@ Computes a plan from the cached library and stores it for execution.
   "reworkPlaylistIds": ["playlistId"],
   "reworkAll": false,
   "keepPlaylistIds": ["playlistId"],
+  "keepRules": [{ "playlistId": "playlistId", "clean": false, "fillGenre": "Rock", "name": "", "description": "" }],
   "maxPlaylists": 12,
   "minTracksPerPlaylist": 5,
   "enabledGroups": ["Rock"],
@@ -265,6 +266,8 @@ Computes a plan from the cached library and stores it for execution.
 | `reworkPlaylistIds` | `[]` | Owned playlists to redistribute (adopted or deleted) |
 | `reworkAll` | `false` | Redistribute every owned playlist not in `keepPlaylistIds` |
 | `keepPlaylistIds` | `[]` | Playlists never changed; their songs stay out of the genre playlists |
+| `keepRules` | `[]` | Kept playlists with settings: fill with a genre, collapse repeats, rename (see SORTING.md) |
+| `familiesOnly` | `false` | Only main categories (Rock, Pop, …) become playlists |
 | `maxPlaylists` | `0` (no limit) | Cap on resulting playlists |
 | `minTracksPerPlaylist` | `0` | Smaller genres are folded into their family or "Other" |
 | `enabledGroups` | `[]` | Genre families always merged into one playlist |
@@ -272,7 +275,7 @@ Computes a plan from the cached library and stores it for execution.
 
 **Response**: a `SortPlan` — `id`, `totalPoolTracks`, `tracksToAdd`, `tracksToRemove`,
 `duplicatesToCollapse` (TrackMove lists), `playlistsToCreate` (names), `playlistsToAdopt`,
-`playlistsToDelete`, `genreStats` (one per resulting playlist, with `mergedGenres`), `assessments`
+`playlistsToDelete`, `playlistsToUpdate`, `genreStats` (one per resulting playlist, with `mergedGenres`), `assessments`
 (scope playlists, with `targetBucket` and `misplaced`), `groupingSuggestions`.
 
 A `TrackMove` has `trackId`, `trackName`, `artistName`, `genre`, `bucket`, `fromPlaylist(Name)`,

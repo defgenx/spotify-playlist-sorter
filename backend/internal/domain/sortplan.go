@@ -8,10 +8,29 @@ type PlanOptions struct {
 	ReworkPlaylistIDs    []string        `json:"reworkPlaylistIds"`
 	ReworkAll            bool            `json:"reworkAll"`
 	KeepPlaylistIDs      []string        `json:"keepPlaylistIds"`
+	KeepRules            []KeepRule      `json:"keepRules"`
+	FamiliesOnly         bool            `json:"familiesOnly"`
 	MaxPlaylists         int             `json:"maxPlaylists"`
 	MinTracksPerPlaylist int             `json:"minTracksPerPlaylist"`
 	EnabledGroups        map[string]bool `json:"enabledGroups"`
 	ExcludedBuckets      map[string]bool `json:"excludedBuckets"`
+}
+
+// KeepRule configures one kept playlist; the zero value (only PlaylistID set) leaves it frozen.
+type KeepRule struct {
+	PlaylistID  string `json:"playlistId"`
+	Clean       bool   `json:"clean"`
+	FillGenre   string `json:"fillGenre"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// PlaylistUpdate renames a playlist and/or replaces its description; empty fields are left as they are.
+type PlaylistUpdate struct {
+	PlaylistID   string `json:"playlistId"`
+	PlaylistName string `json:"playlistName"`
+	Name         string `json:"name,omitempty"`
+	Description  string `json:"description,omitempty"`
 }
 
 type SortPlan struct {
@@ -23,6 +42,8 @@ type SortPlan struct {
 	TotalLikedTracks int `json:"totalLikedTracks"`
 	// TotalPoolTracks is the number of distinct tracks being sorted (liked + managed + reworked playlists).
 	TotalPoolTracks int `json:"totalPoolTracks"`
+	// InferredGenreTracks counts pool tracks whose genre was inferred rather than given by Spotify.
+	InferredGenreTracks int `json:"inferredGenreTracks"`
 
 	TracksToAdd    []TrackMove `json:"tracksToAdd"`
 	TracksToRemove []TrackMove `json:"tracksToRemove"`
@@ -31,6 +52,7 @@ type SortPlan struct {
 	PlaylistsToCreate    []string           `json:"playlistsToCreate"`
 	PlaylistsToAdopt     []PlaylistAdoption `json:"playlistsToAdopt"`
 	PlaylistsToDelete    []PlaylistRef      `json:"playlistsToDelete"`
+	PlaylistsToUpdate    []PlaylistUpdate   `json:"playlistsToUpdate"`
 
 	UncategorizedTracks []Track              `json:"uncategorizedTracks"`
 	GenreStats          []GenreStat          `json:"genreStats"`
@@ -110,6 +132,7 @@ type ExecutionResult struct {
 	Success           bool             `json:"success"`
 	PlaylistsCreated  int              `json:"playlistsCreated"`
 	PlaylistsAdopted  int              `json:"playlistsAdopted"`
+	PlaylistsUpdated  int              `json:"playlistsUpdated"`
 	PlaylistsDeleted  int              `json:"playlistsDeleted"`
 	TracksAdded       int              `json:"tracksAdded"`
 	TracksRemoved     int              `json:"tracksRemoved"`

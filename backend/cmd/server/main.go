@@ -14,6 +14,7 @@ import (
 
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/api"
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/config"
+	"github.com/adelvecchio/spotify-playlist-sorter/internal/enrich"
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/service"
 	"github.com/adelvecchio/spotify-playlist-sorter/internal/session"
 	spotifyClient "github.com/adelvecchio/spotify-playlist-sorter/internal/spotify"
@@ -60,7 +61,14 @@ func main() {
 	log.Info().Msg("SSE broadcaster initialized")
 
 	// Initialize services
-	libraryService := service.NewLibraryService(spotifyClient, broadcaster)
+	genreCache, err := enrich.OpenCache(cfg.Genres.CacheFile)
+	if err != nil {
+		log.Warn().Err(err).Str("file", cfg.Genres.CacheFile).Msg("Genre cache unreadable; starting empty")
+		genreCache, _ = enrich.OpenCache("")
+	}
+	enricher := enrich.New(cfg.Genres.External, cfg.Genres.LastFMAPIKey, genreCache)
+	log.Info().Bool("external", cfg.Genres.External).Bool("lastfm", cfg.Genres.LastFMAPIKey != "").Msg("Genre inference configured")
+	libraryService := service.NewLibraryService(spotifyClient, broadcaster, enricher)
 	sorterService := service.NewSorterService(libraryService)
 	executorService := service.NewExecutorService(spotifyClient, libraryService, broadcaster)
 	log.Info().Msg("Services initialized")

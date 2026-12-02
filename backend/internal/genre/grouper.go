@@ -313,3 +313,29 @@ func GetAllParentGenres() []string {
 	sort.Strings(parents)
 	return parents
 }
+
+// KnownGenres returns every sub-genre with an explicit family mapping.
+func KnownGenres() []string {
+	out := make([]string, 0, len(genreFamilies))
+	for g := range genreFamilies {
+		out = append(out, g)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IsFamily reports whether name is one of the parent genre families (e.g. "Rock").
+func IsFamily(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	for _, f := range parentKeywords {
+		if strings.ToLower(f) == n {
+			return true
+		}
+	}
+	for _, f := range genreFamilies {
+		if strings.ToLower(f) == n {
+			return true
+		}
+	}
+	return false
+}

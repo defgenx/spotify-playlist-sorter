@@ -26,6 +26,7 @@ type bucket struct {
 type bucketing struct {
 	byKey     map[string]*bucket
 	trackKeys map[string]string // trackID -> bucket key
+	pinned    map[string]bool   // bucket keys filling a kept playlist; never folded away
 }
 
 func bucketKey(name string) string {
@@ -48,14 +49,28 @@ func parentKey(b *bucket) string {
 }
 
 // assignBuckets maps each track to a bucket, then folds buckets until the
-// MinTracksPerPlaylist and MaxPlaylists constraints hold.
-func assignBuckets(tracks []domain.Track, opts domain.PlanOptions) *bucketing {
-	b := &bucketing{byKey: map[string]*bucket{}, trackKeys: map[string]string{}}
+// MinTracksPerPlaylist and MaxPlaylists constraints hold. A track whose genre or family
+// matches a pinned name (key -> display name) goes to that bucket first.
+func assignBuckets(tracks []domain.Track, opts domain.PlanOptions, pinned map[string]string) *bucketing {
+	b := &bucketing{byKey: map[string]*bucket{}, trackKeys: map[string]string{}, pinned: map[string]bool{}}
+	for key := range pinned {
+		b.pinned[key] = true
+	}
 
 	for _, t := range tracks {
 		name := FallbackBucket
 		if t.PrimaryGenre != "" {
 			name = genre.ApplyGrouping(t.PrimaryGenre, opts.EnabledGroups)
+			if opts.FamiliesOnly {
+				name = familyOf(t.PrimaryGenre)
+			}
+			if n, ok := pinned[bucketKey(t.PrimaryGenre)]; ok {
+				name = n
+			} else if n, ok := pinned[bucketKey(genre.GetParentGenre(t.PrimaryGenre))]; ok {
+				name = n
+			}
+		} else if n, ok := pinned[fallbackKey]; ok {
+			name = n
 		}
 		key := bucketKey(name)
 		if key == fallbackKey {
@@ -94,6 +109,14 @@ func assignBuckets(tracks []domain.Track, opts domain.PlanOptions) *bucketing {
 	return b
 }
 
+// familyOf returns the genre's family, or FallbackBucket when it belongs to none.
+func familyOf(g string) string {
+	if f := genre.GetParentGenre(g); genre.IsFamily(f) {
+		return f
+	}
+	return FallbackBucket
+}
+
 func excludedKeys(names map[string]bool) map[string]bool {
 	keys := make(map[string]bool, len(names))
 	for name, on := range names {
@@ -128,7 +151,7 @@ func (b *bucketing) activeCount(excluded map[string]bool) int {
 func (b *bucketing) smallestFoldable(excluded map[string]bool, below int) *bucket {
 	var best *bucket
 	for key, bk := range b.byKey {
-		if key == fallbackKey || excluded[key] {
+		if key == fallbackKey || excluded[key] || b.pinned[key] {
 			continue
 		}
 		if below > 0 && len(bk.tracks) >= below {
@@ -154,7 +177,7 @@ func (b *bucketing) foldStep(small *bucket, excluded map[string]bool) {
 
 	var sibling *bucket
 	for key, bk := range b.byKey {
-		if key == small.key || key == fallbackKey || excluded[key] {
+		if key == small.key || key == fallbackKey || excluded[key] || b.pinned[key] {
 			continue
 		}
 		if parentKey(bk) == small.key {

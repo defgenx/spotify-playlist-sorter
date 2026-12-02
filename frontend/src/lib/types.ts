@@ -10,6 +10,7 @@ export interface Track {
   albumName: string;
   albumImage: string;
   primaryGenre: string;
+  genreSource?: string;
 }
 
 export interface TrackMove {
@@ -73,6 +74,25 @@ export interface PlaylistAssessment {
   misplaced: number;
 }
 
+// Settings of a kept playlist; all-default means frozen.
+export interface KeepSettings {
+  clean: boolean;
+  fillGenre: string;
+  name: string;
+  description: string;
+}
+
+export interface KeepRule extends KeepSettings {
+  playlistId: string;
+}
+
+export interface PlaylistUpdate {
+  playlistId: string;
+  playlistName: string;
+  name?: string;
+  description?: string;
+}
+
 export interface PlanOptions {
   dryRun: boolean;
   refresh?: boolean;
@@ -80,6 +100,8 @@ export interface PlanOptions {
   reworkPlaylistIds: string[];
   reworkAll: boolean;
   keepPlaylistIds: string[];
+  keepRules: KeepRule[];
+  familiesOnly: boolean;
   maxPlaylists: number;
   minTracksPerPlaylist: number;
   enabledGroups: string[];
@@ -91,12 +113,14 @@ export interface SortPlan {
   dryRun: boolean;
   totalLikedTracks: number;
   totalPoolTracks: number;
+  inferredGenreTracks: number;
   tracksToAdd: TrackMove[];
   tracksToRemove: TrackMove[];
   duplicatesToCollapse: TrackMove[];
   playlistsToCreate: string[];
   playlistsToAdopt: PlaylistAdoption[];
   playlistsToDelete: PlaylistRef[];
+  playlistsToUpdate: PlaylistUpdate[];
   uncategorizedTracks: Track[];
   genreStats: GenreStat[];
   assessments: PlaylistAssessment[];
@@ -107,6 +131,7 @@ export interface ExecutionResult {
   success: boolean;
   playlistsCreated: number;
   playlistsAdopted: number;
+  playlistsUpdated: number;
   playlistsDeleted: number;
   tracksAdded: number;
   tracksRemoved: number;
@@ -128,6 +153,8 @@ export interface Playlist {
 export interface PlaylistsResponse {
   userId: string;
   playlists: Playlist[];
+  families: string[];
+  genres: string[];
 }
 
 export interface GroupSuggestion {

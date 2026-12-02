@@ -255,6 +255,14 @@ func (c *Client) BatchFetchArtists(ctx context.Context, client *spotify.Client, 
 }
 
 // CreatePlaylist creates a new playlist; description must already carry the managed tags.
+// RelatedArtists returns Spotify's "Fans also like" artists, with their genres.
+func (c *Client) RelatedArtists(ctx context.Context, client *spotify.Client, artistID string) ([]spotify.FullArtist, error) {
+	if err := c.withRateLimit(ctx); err != nil {
+		return nil, err
+	}
+	return client.GetRelatedArtists(ctx, spotify.ID(artistID))
+}
+
 func (c *Client) CreatePlaylist(ctx context.Context, client *spotify.Client, userID, name, description string, public bool) (*spotify.FullPlaylist, error) {
 	if err := c.withRateLimit(ctx); err != nil {
 		return nil, err
@@ -269,6 +277,22 @@ func (c *Client) UpdatePlaylistDescription(ctx context.Context, client *spotify.
 	}
 	if err := client.ChangePlaylistDescription(ctx, spotify.ID(playlistID), description); err != nil {
 		return fmt.Errorf("failed to update playlist description: %w", err)
+	}
+	return nil
+}
+
+// UpdatePlaylistDetails renames a playlist and/or replaces its description; empty values are skipped.
+func (c *Client) UpdatePlaylistDetails(ctx context.Context, client *spotify.Client, playlistID, name, description string) error {
+	if name != "" {
+		if err := c.withRateLimit(ctx); err != nil {
+			return err
+		}
+		if err := client.ChangePlaylistName(ctx, spotify.ID(playlistID), name); err != nil {
+			return fmt.Errorf("failed to rename playlist: %w", err)
+		}
+	}
+	if description != "" {
+		return c.UpdatePlaylistDescription(ctx, client, playlistID, description)
 	}
 	return nil
 }

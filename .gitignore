@@ -47,3 +47,5 @@ node_modules/
 *.dll
 *.so
 *.dylib
+### Local data (genre cache) ###
+backend/data/

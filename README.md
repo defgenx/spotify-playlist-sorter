@@ -218,6 +218,9 @@ spotify-playlist-sorter/
 | `FRONTEND_URL` | No | `http://localhost:3000` | Frontend URL |
 | `CORS_ORIGINS` | No | `http://localhost:3000` | Allowed CORS origins |
 | `SESSION_SECRET` | Yes | - | Session encryption key |
+| `GENRE_INFERENCE_EXTERNAL` | No | `true` | Infer missing genres via Deezer/Last.fm (sends artist names to them) |
+| `LASTFM_API_KEY` | No | - | Enables Last.fm tags and similar artists for genre inference |
+| `GENRE_CACHE_FILE` | No | `data/genre-cache.json` | Where inferred genres are cached |
 
 ### Example `.env`
 

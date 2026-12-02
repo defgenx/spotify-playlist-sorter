@@ -10,6 +10,8 @@ type Track struct {
 	PrimaryGenre string   `json:"primaryGenre"`
 	InPlaylists  []string `json:"inPlaylists"` // Playlist IDs
 	Liked        bool     `json:"liked"`
+	// GenreSource names where an inferred PrimaryGenre came from; empty when Spotify provided it.
+	GenreSource string `json:"genreSource,omitempty"`
 }
 
 // FirstArtistName returns the primary artist's name, or "" for tracks without artists.

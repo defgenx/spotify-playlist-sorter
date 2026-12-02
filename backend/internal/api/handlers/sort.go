@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -39,16 +40,18 @@ func NewSortHandler(
 
 // GeneratePlanRequest is documented in docs/API.md.
 type GeneratePlanRequest struct {
-	DryRun               bool     `json:"dryRun"`
-	Refresh              bool     `json:"refresh"`
-	IncludeLikedSongs    *bool    `json:"includeLikedSongs"`
-	ReworkPlaylistIDs    []string `json:"reworkPlaylistIds"`
-	ReworkAll            bool     `json:"reworkAll"`
-	KeepPlaylistIDs      []string `json:"keepPlaylistIds"`
-	MaxPlaylists         int      `json:"maxPlaylists"`
-	MinTracksPerPlaylist int      `json:"minTracksPerPlaylist"`
-	EnabledGroups        []string `json:"enabledGroups"`
-	ExcludedBuckets      []string `json:"excludedBuckets"`
+	DryRun               bool              `json:"dryRun"`
+	Refresh              bool              `json:"refresh"`
+	IncludeLikedSongs    *bool             `json:"includeLikedSongs"`
+	ReworkPlaylistIDs    []string          `json:"reworkPlaylistIds"`
+	ReworkAll            bool              `json:"reworkAll"`
+	KeepPlaylistIDs      []string          `json:"keepPlaylistIds"`
+	KeepRules            []domain.KeepRule `json:"keepRules"`
+	FamiliesOnly         bool              `json:"familiesOnly"`
+	MaxPlaylists         int               `json:"maxPlaylists"`
+	MinTracksPerPlaylist int               `json:"minTracksPerPlaylist"`
+	EnabledGroups        []string          `json:"enabledGroups"`
+	ExcludedBuckets      []string          `json:"excludedBuckets"`
 	// DisabledPlaylists is the former name of ExcludedBuckets.
 	DisabledPlaylists []string `json:"disabledPlaylists"`
 }
@@ -59,10 +62,21 @@ func (r GeneratePlanRequest) options() domain.PlanOptions {
 		ReworkPlaylistIDs:    r.ReworkPlaylistIDs,
 		ReworkAll:            r.ReworkAll,
 		KeepPlaylistIDs:      r.KeepPlaylistIDs,
+		KeepRules:            make([]domain.KeepRule, 0, len(r.KeepRules)),
+		FamiliesOnly:         r.FamiliesOnly,
 		MaxPlaylists:         max(r.MaxPlaylists, 0),
 		MinTracksPerPlaylist: max(r.MinTracksPerPlaylist, 0),
 		EnabledGroups:        map[string]bool{},
 		ExcludedBuckets:      map[string]bool{},
+	}
+	for _, k := range r.KeepRules {
+		if k.PlaylistID == "" {
+			continue
+		}
+		k.FillGenre = strings.TrimSpace(k.FillGenre)
+		k.Name = strings.TrimSpace(k.Name)
+		k.Description = strings.TrimSpace(strings.ReplaceAll(k.Description, "\n", " "))
+		opts.KeepRules = append(opts.KeepRules, k)
 	}
 	for _, g := range r.EnabledGroups {
 		opts.EnabledGroups[g] = true

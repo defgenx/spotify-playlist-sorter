@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { PlanOptions } from '@/lib/types';
+import type { KeepSettings, PlanOptions } from '@/lib/types';
+
+export const FROZEN: KeepSettings = { clean: false, fillGenre: '', name: '', description: '' };
 
 const toggle = (list: string[], item: string) =>
   list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
@@ -20,6 +22,10 @@ interface UIState {
   togglePlaylist: (bucket: string) => void;
   enableAllPlaylists: () => void;
 
+  // Only main categories (Rock, Pop, ...) become playlists, never sub-genres.
+  familiesOnly: boolean;
+  setFamiliesOnly: (value: boolean) => void;
+
   maxPlaylists: number;
   setMaxPlaylists: (n: number) => void;
   minTracksPerPlaylist: number;
@@ -36,6 +42,9 @@ interface UIState {
   setReworkAll: (value: boolean) => void;
   keepPlaylistIds: string[];
   toggleKeep: (id: string) => void;
+  // Per kept playlist settings; remembered when a playlist is un-kept, sent only while kept.
+  keepSettings: Record<string, KeepSettings>;
+  setKeepSettings: (id: string, patch: Partial<KeepSettings>) => void;
 }
 
 export const useUIStore = create<UIState>()(
@@ -53,6 +62,9 @@ export const useUIStore = create<UIState>()(
       disabledPlaylists: [],
       togglePlaylist: (bucket) => set((s) => ({ disabledPlaylists: toggle(s.disabledPlaylists, bucket) })),
       enableAllPlaylists: () => set({ disabledPlaylists: [] }),
+
+      familiesOnly: false,
+      setFamiliesOnly: (value) => set({ familiesOnly: value }),
 
       maxPlaylists: 0,
       setMaxPlaylists: (n) => set({ maxPlaylists: Math.max(0, Math.floor(n) || 0) }),
@@ -73,6 +85,9 @@ export const useUIStore = create<UIState>()(
           keepPlaylistIds: toggle(s.keepPlaylistIds, id),
           reworkPlaylistIds: s.reworkPlaylistIds.filter((x) => x !== id),
         })),
+      keepSettings: {},
+      setKeepSettings: (id, patch) =>
+        set((s) => ({ keepSettings: { ...s.keepSettings, [id]: { ...FROZEN, ...s.keepSettings[id], ...patch } } })),
     }),
     { name: 'ui-storage' }
   )
@@ -85,6 +100,8 @@ export function selectPlanOptions(s: UIState): PlanOptions {
     reworkPlaylistIds: s.reworkPlaylistIds,
     reworkAll: s.reworkAll,
     keepPlaylistIds: s.keepPlaylistIds,
+    keepRules: s.keepPlaylistIds.map((id) => ({ playlistId: id, ...FROZEN, ...s.keepSettings[id] })),
+    familiesOnly: s.familiesOnly,
     maxPlaylists: s.maxPlaylists,
     minTracksPerPlaylist: s.minTracksPerPlaylist,
     enabledGroups: s.enabledGroups,

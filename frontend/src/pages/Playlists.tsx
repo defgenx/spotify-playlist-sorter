@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { Toggle } from '@/components/ui/Toggle';
 import { useAssessPlaylists, usePlaylists } from '@/hooks/useApi';
-import { useUIStore } from '@/stores/uiStore';
+import { FROZEN, useUIStore } from '@/stores/uiStore';
 import { api } from '@/lib/api';
 import type { Playlist, PlaylistAssessment } from '@/lib/types';
 
@@ -48,6 +48,76 @@ function AssessmentDetails({ a }: { a: PlaylistAssessment }) {
             {a.unmovableItems} local files/episodes (playlist will never be deleted)
           </span>
         )}
+      </div>
+    </div>
+  );
+}
+
+const GENRE_OPTIONS_ID = 'keep-genre-options';
+const inputClass =
+  'w-full bg-spotify-darkgray text-white rounded px-2 py-1.5 text-sm border border-spotify-gray focus:outline-none focus:border-blue-400';
+
+function KeepPanel({ p }: { p: Playlist }) {
+  const settings = useUIStore((s) => s.keepSettings[p.id]) ?? FROZEN;
+  const setKeepSettings = useUIStore((s) => s.setKeepSettings);
+  const set = (patch: Partial<typeof settings>) => setKeepSettings(p.id, patch);
+  const frozen = !settings.clean && !settings.fillGenre && !settings.name && !settings.description;
+
+  return (
+    <div className="mt-3 pt-3 border-t border-blue-400/30 space-y-3 text-sm">
+      <p className="text-xs text-blue-300">
+        {frozen
+          ? 'Frozen: never changed, and its songs stay out of the genre playlists.'
+          : 'Kept: nothing you put in it is ever removed. Its songs stay out of the genre playlists.'}
+      </p>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label className="space-y-1">
+          <span className="text-spotify-lightgray">Fill with genre</span>
+          <input
+            list={GENRE_OPTIONS_ID}
+            value={settings.fillGenre}
+            onChange={(e) => set({ fillGenre: e.target.value })}
+            placeholder="None, e.g. Rock or indie pop"
+            className={inputClass}
+          />
+          <span className="block text-xs text-spotify-lightgray">
+            Matching songs (the genre, or any genre of that family) are added here instead of a genre playlist.
+          </span>
+        </label>
+        <label className="flex items-start gap-2 md:pt-6">
+          <input
+            type="checkbox"
+            className="w-4 h-4 mt-0.5 accent-[#60a5fa]"
+            checked={settings.clean}
+            onChange={(e) => set({ clean: e.target.checked })}
+          />
+          <span>
+            <span className="text-white">Remove duplicate copies</span>
+            <span className="block text-xs text-spotify-lightgray">
+              Keeps one copy of each repeated song (it moves to the end of the playlist).
+            </span>
+          </span>
+        </label>
+        <label className="space-y-1">
+          <span className="text-spotify-lightgray">Rename to</span>
+          <input
+            value={settings.name}
+            onChange={(e) => set({ name: e.target.value })}
+            placeholder={p.name}
+            maxLength={100}
+            className={inputClass}
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="text-spotify-lightgray">New description</span>
+          <input
+            value={settings.description}
+            onChange={(e) => set({ description: e.target.value })}
+            placeholder="Leave empty to keep the current one"
+            maxLength={300}
+            className={inputClass}
+          />
+        </label>
       </div>
     </div>
   );
@@ -177,6 +247,7 @@ export function Playlists() {
             {a ? 'Re-assess' : 'Assess'}
           </Button>
         </div>
+        {kept && <KeepPanel p={p} />}
         {a && <AssessmentDetails a={a} />}
       </div>
     );
@@ -211,7 +282,8 @@ export function Playlists() {
             </p>
           )}
           <p className="text-sm text-spotify-lightgray">
-            Kept playlists are never changed, and their songs are not added to the genre playlists. Selected playlists join your Liked Songs as the sorting source. Their tracks are redistributed into genre
+            Kept playlists never lose a song, and their songs are not added to the genre playlists. Each kept
+            playlist has settings to fill it with a genre, remove its duplicate copies, or rename it. Selected playlists join your Liked Songs as the sorting source. Their tracks are redistributed into genre
             playlists so that each song lives in exactly one playlist. A selected playlist that is already mostly one
             genre is kept and becomes that genre's playlist; the others are emptied and deleted.
           </p>
@@ -248,6 +320,12 @@ export function Playlists() {
           {assess.error && <p className="text-red-500 text-sm">{(assess.error as Error).message}</p>}
         </CardContent>
       </Card>
+
+      <datalist id={GENRE_OPTIONS_ID}>
+        {[...new Set([...(data?.families ?? []), ...(data?.genres ?? []).slice(0, 200)])].map((g) => (
+          <option key={g} value={g} />
+        ))}
+      </datalist>
 
       <div className="relative">
         <Search className="w-4 h-4 text-spotify-lightgray absolute left-3 top-1/2 -translate-y-1/2" />

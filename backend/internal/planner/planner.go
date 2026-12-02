@@ -5,6 +5,7 @@ package planner
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,6 +30,7 @@ type target struct {
 	playlistID   string // empty when created by the plan
 	playlistName string
 	adopted      bool
+	kept         bool // a kept playlist filled with this bucket
 }
 
 // Build computes the plan that leaves every pool track in exactly one playlist.
@@ -44,14 +46,17 @@ func Build(in Input, opts domain.PlanOptions) *domain.SortPlan {
 		PlaylistsToCreate:    []string{},
 		PlaylistsToAdopt:     []domain.PlaylistAdoption{},
 		PlaylistsToDelete:    []domain.PlaylistRef{},
+		PlaylistsToUpdate:    []domain.PlaylistUpdate{},
 		UncategorizedTracks:  []domain.Track{},
 		GenreStats:           []domain.GenreStat{},
 		Assessments:          []domain.PlaylistAssessment{},
 		EnabledGroups:        opts.EnabledGroups,
 	}
 
-	scope := scopePlaylists(in, opts)
-	keptHome := keptTracks(in, opts)
+	rules := keepRules(in, opts)
+	scope := scopePlaylists(in, rules, opts)
+	keptHome := keptTracks(in, rules)
+	fills, pinned := fillTargets(rules)
 	liked := make(map[string]bool, len(in.LikedTracks))
 	for _, t := range in.LikedTracks {
 		liked[t.ID] = true
@@ -62,12 +67,14 @@ func Build(in Input, opts domain.PlanOptions) *domain.SortPlan {
 	for _, t := range pool {
 		if t.PrimaryGenre == "" {
 			plan.UncategorizedTracks = append(plan.UncategorizedTracks, t)
+		} else if t.GenreSource != "" {
+			plan.InferredGenreTracks++
 		}
 	}
 
-	buckets := assignBuckets(pool, opts)
+	buckets := assignBuckets(pool, opts, pinned)
 	excluded := excludedKeys(opts.ExcludedBuckets)
-	targets := chooseTargets(buckets, scope, excluded)
+	targets := chooseTargets(buckets, scope, excluded, fills)
 
 	// Current state of scope playlists: track multiplicity and which playlists hold each track.
 	counts := make(map[string]map[string]int, len(scope))
@@ -207,15 +214,119 @@ func Build(in Input, opts domain.PlanOptions) *domain.SortPlan {
 		plan.PlaylistsToDelete = append(plan.PlaylistsToDelete, domain.PlaylistRef{ID: p.ID, Name: p.Name, Reason: reason})
 	}
 
+	for _, r := range rules {
+		if r.owned && r.rule.Clean {
+			plan.DuplicatesToCollapse = append(plan.DuplicatesToCollapse, keptDuplicates(in, r.playlist)...)
+		}
+		if r.owned && (r.rule.Name != "" || r.rule.Description != "") {
+			plan.PlaylistsToUpdate = append(plan.PlaylistsToUpdate, keptUpdate(r))
+		}
+	}
+
 	plan.Assessments = assessPlaylists(scope, in.Tracks, liked, buckets, targets)
 	return plan
 }
 
+// keptPlaylist is a kept playlist with its rule; owned is false for followed playlists,
+// which are never modified whatever the rule says.
+type keptPlaylist struct {
+	playlist *domain.Playlist
+	rule     domain.KeepRule
+	owned    bool
+}
+
+// keepRules resolves KeepPlaylistIDs and KeepRules (a rule wins) to kept playlists, ordered by ID.
+func keepRules(in Input, opts domain.PlanOptions) []keptPlaylist {
+	byID := map[string]domain.KeepRule{}
+	for _, id := range opts.KeepPlaylistIDs {
+		byID[id] = domain.KeepRule{PlaylistID: id}
+	}
+	for _, r := range opts.KeepRules {
+		byID[r.PlaylistID] = r
+	}
+	var out []keptPlaylist
+	for i := range in.Playlists {
+		p := &in.Playlists[i]
+		if r, ok := byID[p.ID]; ok {
+			out = append(out, keptPlaylist{playlist: p, rule: r, owned: p.IsOwnedBy(in.UserID)})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].playlist.ID < out[j].playlist.ID })
+	return out
+}
+
+// fillTargets returns, per bucket key, the kept playlist that bucket fills and the pinned bucket
+// names. When several kept playlists name the same genre, the lowest playlist ID wins.
+func fillTargets(rules []keptPlaylist) (map[string]*keptPlaylist, map[string]string) {
+	fills := map[string]*keptPlaylist{}
+	pinned := map[string]string{}
+	for i := range rules {
+		r := &rules[i]
+		g := strings.TrimSpace(r.rule.FillGenre)
+		if g == "" || !r.owned || !r.playlist.TracksLoaded {
+			continue
+		}
+		key := bucketKey(g)
+		if _, taken := fills[key]; taken {
+			continue
+		}
+		if key == fallbackKey {
+			g = FallbackBucket
+		}
+		fills[key] = r
+		pinned[key] = g
+	}
+	return fills, pinned
+}
+
+func (r keptPlaylist) displayName() string {
+	if r.rule.Name != "" {
+		return r.rule.Name
+	}
+	return r.playlist.Name
+}
+
+// keptDuplicates lists the tracks repeated inside a kept playlist, in playlist order.
+func keptDuplicates(in Input, p *domain.Playlist) []domain.TrackMove {
+	counts := map[string]int{}
+	for _, id := range p.TrackIDs {
+		counts[id]++
+	}
+	var out []domain.TrackMove
+	for _, id := range p.TrackIDs {
+		if counts[id] < 2 {
+			continue
+		}
+		m := keptMove(in.Tracks[id], id, p, p)
+		m.Reason = fmt.Sprintf("Appears %d times in %s; keep one copy", counts[id], p.Name)
+		out = append(out, m)
+		counts[id] = 0
+	}
+	return out
+}
+
+func keptUpdate(r keptPlaylist) domain.PlaylistUpdate {
+	u := domain.PlaylistUpdate{PlaylistID: r.playlist.ID, PlaylistName: r.playlist.Name, Name: r.rule.Name}
+	if r.rule.Description != "" {
+		u.Description = r.rule.Description
+		if r.playlist.ManagedByApp {
+			// Keep the managed tags so the playlist is still recognised once it is no longer kept.
+			u.Description = domain.ManagedDescription(r.rule.Description, r.playlist.AssignedGenre)
+		} else {
+			u.Description = domain.TruncateDescription(u.Description, domain.MaxDescriptionLength)
+		}
+	}
+	return u
+}
+
 // scopePlaylists returns the owned playlists the plan may modify: managed ones and those selected
 // for rework, or every owned playlist with ReworkAll. Kept playlists are never in scope.
-func scopePlaylists(in Input, opts domain.PlanOptions) []*domain.Playlist {
+func scopePlaylists(in Input, rules []keptPlaylist, opts domain.PlanOptions) []*domain.Playlist {
 	rework := toSet(opts.ReworkPlaylistIDs)
-	keep := toSet(opts.KeepPlaylistIDs)
+	keep := map[string]bool{}
+	for _, r := range rules {
+		keep[r.playlist.ID] = true
+	}
 	var scope []*domain.Playlist
 	for i := range in.Playlists {
 		p := &in.Playlists[i]
@@ -230,14 +341,10 @@ func scopePlaylists(in Input, opts domain.PlanOptions) []*domain.Playlist {
 }
 
 // keptTracks maps each track of a kept playlist to the first kept playlist holding it.
-func keptTracks(in Input, opts domain.PlanOptions) map[string]*domain.Playlist {
-	keep := toSet(opts.KeepPlaylistIDs)
+func keptTracks(in Input, rules []keptPlaylist) map[string]*domain.Playlist {
 	home := map[string]*domain.Playlist{}
-	for i := range in.Playlists {
-		p := &in.Playlists[i]
-		if !keep[p.ID] {
-			continue
-		}
+	for _, r := range rules {
+		p := r.playlist
 		for _, id := range p.TrackIDs {
 			if _, ok := home[id]; !ok {
 				home[id] = p
@@ -300,8 +407,13 @@ func buildPool(in Input, scope []*domain.Playlist, kept map[string]*domain.Playl
 
 // chooseTargets picks the playlist each non-excluded bucket fills: an existing managed
 // playlist for that genre, else an adopted rework playlist, else a new playlist.
-func chooseTargets(b *bucketing, scope []*domain.Playlist, excluded map[string]bool) map[string]*target {
+func chooseTargets(b *bucketing, scope []*domain.Playlist, excluded map[string]bool, fills map[string]*keptPlaylist) map[string]*target {
 	targets := map[string]*target{}
+	for key, r := range fills {
+		if _, ok := b.byKey[key]; ok && !excluded[key] {
+			targets[key] = &target{key: key, playlistID: r.playlist.ID, playlistName: r.displayName(), kept: true}
+		}
+	}
 
 	managed := map[string]*domain.Playlist{}
 	for _, p := range scope {
@@ -322,7 +434,7 @@ func chooseTargets(b *bucketing, scope []*domain.Playlist, excluded map[string]b
 		if excluded[key] {
 			continue
 		}
-		if p, ok := managed[key]; ok {
+		if p, ok := managed[key]; ok && targets[key] == nil {
 			targets[key] = &target{key: key, playlistID: p.ID, playlistName: p.Name}
 		}
 	}
@@ -417,14 +529,19 @@ func move(t domain.Track, b *bucketing, tg *target, from, fromName, reason strin
 }
 
 func addReason(t domain.Track, bk *bucket) string {
+	var reason string
 	switch {
 	case t.PrimaryGenre == "":
-		return "No genre found for this track's artists"
+		return "No genre found for this track's artists, even from similar artists"
 	case bucketKey(t.PrimaryGenre) != bk.key:
-		return fmt.Sprintf("Genre '%s' grouped into '%s'", t.PrimaryGenre, bk.name)
+		reason = fmt.Sprintf("Genre '%s' grouped into '%s'", t.PrimaryGenre, bk.name)
 	default:
-		return "Song belongs to this genre"
+		reason = "Song belongs to this genre"
 	}
+	if t.GenreSource != "" {
+		reason += fmt.Sprintf(" (genre inferred from %s)", t.GenreSource)
+	}
+	return reason
 }
 
 func sortedSet(m map[string]bool) []string {

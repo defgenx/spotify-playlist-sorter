@@ -332,3 +332,117 @@ func TestBuild_KeptPlaylistOverridesManaged(t *testing.T) {
 		t.Fatalf("kept managed playlist should make the plan a no-op: %+v", plan)
 	}
 }
+
+func TestBuild_KeepAndFillAddsGenreWithoutRemoving(t *testing.T) {
+	l := newLib()
+	l.track("r1", "indie rock", true)
+	l.track("r2", "garage rock", true)
+	l.track("j1", "jazz", true)
+	l.track("x", "techno", false)
+	// The kept playlist holds a techno track that does not match its fill genre.
+	l.playlist("p-mine", "My Rock", false, "x")
+	l.playlist("p-rock", "Rock", true, "r1")
+
+	plan := Build(l.in, domain.PlanOptions{
+		IncludeLikedSongs: true,
+		KeepRules:         []domain.KeepRule{{PlaylistID: "p-mine", FillGenre: "Rock"}},
+	})
+	final := apply(t, l, plan)
+	assertNoDuplicates(t, final)
+
+	got := map[string]bool{}
+	for _, id := range final["My Rock"] {
+		got[id] = true
+	}
+	if !got["x"] || !got["r1"] || !got["r2"] || got["j1"] || len(got) != 3 {
+		t.Fatalf("My Rock = %v, want x kept plus r1 and r2", final["My Rock"])
+	}
+	if _, ok := final["Rock"]; ok {
+		t.Fatalf("managed Rock playlist should be emptied into the kept one: %v", final)
+	}
+	for _, m := range plan.TracksToRemove {
+		if m.FromPlaylist == "p-mine" {
+			t.Fatalf("plan removes %s from the kept playlist", m.TrackID)
+		}
+	}
+}
+
+func TestBuild_FillGenreIsNeverFoldedAway(t *testing.T) {
+	l := newLib()
+	l.track("z", "zouk", true)
+	for i := 0; i < 5; i++ {
+		l.track(fmt.Sprintf("t%d", i), "techno", true)
+	}
+	l.playlist("p-zouk", "Zouk night", false)
+
+	plan := Build(l.in, domain.PlanOptions{
+		IncludeLikedSongs:    true,
+		MinTracksPerPlaylist: 3,
+		KeepRules:            []domain.KeepRule{{PlaylistID: "p-zouk", FillGenre: "zouk"}},
+	})
+	final := apply(t, l, plan)
+	if got := final["Zouk night"]; len(got) != 1 || got[0] != "z" {
+		t.Fatalf("Zouk night = %v, want [z]", got)
+	}
+}
+
+func TestBuild_KeepCleanCollapsesRepeatsOnly(t *testing.T) {
+	l := newLib()
+	l.track("a", "jazz", true)
+	l.track("b", "techno", true)
+	l.playlist("p-keep", "Mix", false, "a", "b", "a", "a")
+
+	plan := Build(l.in, domain.PlanOptions{
+		IncludeLikedSongs: true,
+		KeepRules:         []domain.KeepRule{{PlaylistID: "p-keep", Clean: true}},
+	})
+	final := apply(t, l, plan)
+	if got := final["Mix"]; len(got) != 2 {
+		t.Fatalf("Mix = %v, want a and b once each", got)
+	}
+	if len(plan.TracksToAdd) != 0 || len(plan.PlaylistsToCreate) != 0 {
+		t.Fatalf("songs of a kept playlist must not be sorted elsewhere: %+v", plan.TracksToAdd)
+	}
+}
+
+func TestBuild_KeepRenameAndFollowedRulesIgnored(t *testing.T) {
+	l := newLib()
+	l.track("a", "jazz", true)
+	l.playlist("p-keep", "Old name", false, "a")
+	l.in.Playlists = append(l.in.Playlists, domain.Playlist{ID: "p-ext", Name: "Editorial", OwnerID: "someone", TracksLoaded: true})
+
+	plan := Build(l.in, domain.PlanOptions{
+		IncludeLikedSongs: true,
+		KeepRules: []domain.KeepRule{
+			{PlaylistID: "p-keep", Name: "New name", Description: "mine"},
+			{PlaylistID: "p-ext", Name: "Hijack", Clean: true},
+		},
+	})
+	if len(plan.PlaylistsToUpdate) != 1 {
+		t.Fatalf("want one update, got %+v", plan.PlaylistsToUpdate)
+	}
+	u := plan.PlaylistsToUpdate[0]
+	if u.PlaylistID != "p-keep" || u.Name != "New name" || u.Description != "mine" {
+		t.Fatalf("unexpected update %+v", u)
+	}
+}
+
+func TestBuild_FamiliesOnlyCreatesMainCategories(t *testing.T) {
+	l := newLib()
+	l.track("a", "indie rock", true)
+	l.track("b", "garage rock", true)
+	l.track("c", "deep house", true)
+	l.track("d", "chanson", true)
+	l.playlist("p-indie", "indie rock", true, "a")
+
+	plan := Build(l.in, domain.PlanOptions{IncludeLikedSongs: true, FamiliesOnly: true})
+	final := apply(t, l, plan)
+	assertNoDuplicates(t, final)
+
+	if len(final["Rock"]) != 2 || len(final["Electronic"]) != 1 || len(final[FallbackBucket]) != 1 {
+		t.Fatalf("final = %v, want Rock(2), Electronic(1), Other(1)", final)
+	}
+	if _, ok := final["indie rock"]; ok {
+		t.Fatalf("sub-genre playlist should be emptied and deleted: %v", final)
+	}
+}
