@@ -278,3 +278,57 @@ func TestBuild_Deterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestBuild_ReworkAllKeepsOnlyChosenPlaylists(t *testing.T) {
+	l := newLib()
+	l.track("a", "techno", true)
+	l.track("b", "techno", false)
+	l.track("c", "jazz", true)
+	l.track("k", "jazz", true)
+	l.playlist("p-mix", "Summer mix", false, "a", "c")
+	l.playlist("p-old", "Old stuff", false, "b", "k")
+	l.playlist("p-fav", "Favourites", false, "k", "c")
+	followed := domain.Playlist{ID: "p-ext", Name: "Editorial", OwnerID: "someone", TrackIDs: []string{"a"}, TracksLoaded: true}
+	l.in.Playlists = append(l.in.Playlists, followed)
+
+	plan := Build(l.in, domain.PlanOptions{IncludeLikedSongs: true, ReworkAll: true, KeepPlaylistIDs: []string{"p-fav"}})
+	final := apply(t, l, plan)
+	assertNoDuplicates(t, final)
+
+	if got := final["Favourites"]; len(got) != 2 {
+		t.Fatalf("kept playlist changed: %v", got)
+	}
+	if _, ok := final["Summer mix"]; ok {
+		t.Fatalf("Summer mix should be deleted, final = %v", final)
+	}
+	if _, ok := final["Old stuff"]; ok {
+		t.Fatalf("Old stuff should be deleted, final = %v", final)
+	}
+	if got := final["techno"]; len(got) != 2 {
+		t.Fatalf("techno = %v, want a and b", got)
+	}
+	if _, ok := final["jazz"]; ok {
+		t.Fatalf("jazz tracks all live in the kept playlist; no jazz playlist expected: %v", final)
+	}
+	for _, d := range plan.PlaylistsToDelete {
+		if d.ID == "p-ext" || d.ID == "p-fav" {
+			t.Fatalf("plan deletes %s", d.Name)
+		}
+	}
+	for _, m := range append(plan.TracksToRemove, plan.TracksToAdd...) {
+		if m.FromPlaylist == "p-ext" || m.FromPlaylist == "p-fav" || m.ToPlaylist == "p-ext" {
+			t.Fatalf("plan touches a kept or followed playlist: %+v", m)
+		}
+	}
+}
+
+func TestBuild_KeptPlaylistOverridesManaged(t *testing.T) {
+	l := newLib()
+	l.track("a", "techno", true)
+	l.playlist("p-techno", "techno", true, "a")
+
+	plan := Build(l.in, domain.PlanOptions{IncludeLikedSongs: true, KeepPlaylistIDs: []string{"p-techno"}})
+	if len(plan.TracksToAdd)+len(plan.TracksToRemove)+len(plan.PlaylistsToDelete)+len(plan.PlaylistsToCreate) != 0 {
+		t.Fatalf("kept managed playlist should make the plan a no-op: %+v", plan)
+	}
+}

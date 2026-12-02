@@ -249,6 +249,8 @@ Computes a plan from the cached library and stores it for execution.
   "refresh": false,
   "includeLikedSongs": true,
   "reworkPlaylistIds": ["playlistId"],
+  "reworkAll": false,
+  "keepPlaylistIds": ["playlistId"],
   "maxPlaylists": 12,
   "minTracksPerPlaylist": 5,
   "enabledGroups": ["Rock"],
@@ -261,6 +263,8 @@ Computes a plan from the cached library and stores it for execution.
 | `refresh` | `false` | Re-fetch the library instead of using the 10-minute cache |
 | `includeLikedSongs` | `true` | Sort Liked Songs |
 | `reworkPlaylistIds` | `[]` | Owned playlists to redistribute (adopted or deleted) |
+| `reworkAll` | `false` | Redistribute every owned playlist not in `keepPlaylistIds` |
+| `keepPlaylistIds` | `[]` | Playlists never changed; their songs stay out of the genre playlists |
 | `maxPlaylists` | `0` (no limit) | Cap on resulting playlists |
 | `minTracksPerPlaylist` | `0` | Smaller genres are folded into their family or "Other" |
 | `enabledGroups` | `[]` | Genre families always merged into one playlist |

@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Activity, RefreshCw, ChevronRight, Music } from 'lucide-react';
+import { Search, Activity, RefreshCw, ChevronRight, Music, Lock } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
+import { Toggle } from '@/components/ui/Toggle';
 import { useAssessPlaylists, usePlaylists } from '@/hooks/useApi';
 import { useUIStore } from '@/stores/uiStore';
 import { api } from '@/lib/api';
@@ -64,20 +65,27 @@ export function Playlists() {
   const reworkIds = useUIStore((s) => s.reworkPlaylistIds);
   const toggleRework = useUIStore((s) => s.toggleRework);
   const setReworkIds = useUIStore((s) => s.setReworkPlaylistIds);
+  const reworkAll = useUIStore((s) => s.reworkAll);
+  const setReworkAll = useUIStore((s) => s.setReworkAll);
+  const keepIds = useUIStore((s) => s.keepPlaylistIds);
+  const toggleKeep = useUIStore((s) => s.toggleKeep);
 
-  const { owned, others } = useMemo(() => {
+  const { owned, others, allOwned } = useMemo(() => {
     const list = data?.playlists ?? [];
     const q = filter.trim().toLowerCase();
     const match = (p: Playlist) => !q || p.name.toLowerCase().includes(q);
     return {
       owned: list.filter((p) => p.ownerId === data?.userId && match(p)),
       others: list.filter((p) => p.ownerId !== data?.userId && match(p)),
+      allOwned: list.filter((p) => p.ownerId === data?.userId),
     };
   }, [data, filter]);
 
-  const managedIds = owned.filter((p) => p.managedByApp).map((p) => p.id);
-  const ownedUnmanaged = owned.filter((p) => !p.managedByApp);
-  const selectedCount = reworkIds.length;
+  const isKept = (p: Playlist) => keepIds.includes(p.id);
+  const inScope = (p: Playlist) => !isKept(p) && (reworkAll || p.managedByApp || reworkIds.includes(p.id));
+  const ownedUnmanaged = owned.filter((p) => !p.managedByApp && !isKept(p));
+  const scopeIds = allOwned.filter(inScope).map((p) => p.id);
+  const selectedCount = reworkAll ? allOwned.filter((p) => !isKept(p)).length : reworkIds.length;
 
   const runAssess = async (ids: string[]) => {
     const unique = [...new Set(ids)].slice(0, MAX_ASSESS);
@@ -98,13 +106,18 @@ export function Playlists() {
   };
 
   const row = (p: Playlist, canRework: boolean) => {
-    const selected = p.managedByApp || reworkIds.includes(p.id);
+    const kept = canRework && isKept(p);
+    const selected = canRework && inScope(p);
     const a = assessments[p.id];
     return (
       <div
         key={p.id}
         className={`border rounded-lg p-4 transition-all ${
-          selected ? 'border-spotify-green bg-spotify-green/10' : 'border-spotify-lightgray/30 bg-spotify-darkgray/50'
+          kept
+            ? 'border-blue-400 bg-blue-400/10'
+            : selected
+              ? 'border-spotify-green bg-spotify-green/10'
+              : 'border-spotify-lightgray/30 bg-spotify-darkgray/50'
         }`}
       >
         <div className="flex items-center gap-4">
@@ -112,13 +125,17 @@ export function Playlists() {
             type="checkbox"
             className="w-5 h-5 accent-[#1DB954] disabled:opacity-40"
             checked={selected}
-            disabled={!canRework || p.managedByApp}
+            disabled={!canRework || p.managedByApp || kept || reworkAll}
             title={
-              p.managedByApp
-                ? 'Managed playlists are always part of the sort'
-                : canRework
-                  ? 'Include this playlist in the rework'
-                  : 'Only playlists you own can be reworked'
+              !canRework
+                ? 'Only playlists you own can be reworked'
+                : kept
+                  ? 'Kept playlists are never changed'
+                  : reworkAll
+                    ? 'All your playlists are in the rework; use Keep to spare this one'
+                    : p.managedByApp
+                      ? 'Managed playlists are always part of the sort'
+                      : 'Include this playlist in the rework'
             }
             onChange={() => toggleRework(p.id)}
           />
@@ -133,9 +150,22 @@ export function Playlists() {
             <div className="flex items-center gap-2">
               <h4 className="text-white font-medium truncate">{p.name}</h4>
               {p.managedByApp && <Badge variant="success">Managed{p.assignedGenre && ` · ${p.assignedGenre}`}</Badge>}
+              {kept && <Badge variant="info">Kept</Badge>}
             </div>
             <p className="text-xs text-spotify-lightgray">{p.trackCount} items</p>
           </div>
+          {canRework && (
+            <Button
+              variant={kept ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={() => toggleKeep(p.id)}
+              className="gap-1"
+              title="A kept playlist is never changed, and its songs are not copied into the generated playlists"
+            >
+              <Lock className="w-4 h-4" />
+              {kept ? 'Kept' : 'Keep'}
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -169,8 +199,19 @@ export function Playlists() {
 
       <Card variant="highlighted">
         <CardContent className="p-4 space-y-3">
+          <Toggle
+            checked={reworkAll}
+            onChange={() => setReworkAll(!reworkAll)}
+            label="Rework all my playlists — keep only Liked Songs and the playlists marked Keep"
+          />
+          {reworkAll && (
+            <p className="text-sm text-red-400">
+              Every playlist you own that is not marked Keep is emptied into the genre playlists and deleted, unless
+              it is adopted as one of them. Playlists you follow are never changed.
+            </p>
+          )}
           <p className="text-sm text-spotify-lightgray">
-            Selected playlists join your Liked Songs as the sorting source. Their tracks are redistributed into genre
+            Kept playlists are never changed, and their songs are not added to the genre playlists. Selected playlists join your Liked Songs as the sorting source. Their tracks are redistributed into genre
             playlists so that each song lives in exactly one playlist. A selected playlist that is already mostly one
             genre is kept and becomes that genre's playlist; the others are emptied and deleted.
           </p>
@@ -178,17 +219,22 @@ export function Playlists() {
             <Badge variant={selectedCount > 0 ? 'warning' : 'default'}>
               {selectedCount} selected for rework
             </Badge>
-            <Button variant="ghost" size="sm" onClick={() => setReworkIds(ownedUnmanaged.map((p) => p.id))}>
-              Select all owned
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setReworkIds([])}>
-              Clear
-            </Button>
+            {keepIds.length > 0 && <Badge variant="info">{keepIds.length} kept</Badge>}
+            {!reworkAll && (
+              <>
+                <Button variant="ghost" size="sm" onClick={() => setReworkIds(ownedUnmanaged.map((p) => p.id))}>
+                  Select all owned
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setReworkIds([])}>
+                  Clear
+                </Button>
+              </>
+            )}
             <Button
               size="sm"
-              onClick={() => runAssess([...managedIds, ...reworkIds])}
+              onClick={() => runAssess(scopeIds)}
               isLoading={assess.isPending}
-              disabled={managedIds.length + selectedCount === 0}
+              disabled={scopeIds.length === 0}
               className="gap-1"
             >
               <Activity className="w-4 h-4" />

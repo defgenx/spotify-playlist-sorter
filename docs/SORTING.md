@@ -11,8 +11,8 @@ How a sort plan is computed and executed. Code: `backend/internal/planner` (pure
 - **No track is lost.** A track is only removed from a playlist after its add to the target playlist
   succeeded. A playlist is deleted only when the plan leaves it empty, it holds no local files or podcast
   episodes (which cannot be moved), and none of its moves failed.
-- **Only owned playlists are modified,** and only those in scope (see below). Playlists you follow are
-  never changed.
+- **Only owned playlists are modified,** and only those in scope (see below). Playlists you follow and
+  playlists you mark as kept are never changed.
 - **Deterministic.** The same library and options always produce the same plan.
 
 ## Scope and pool
@@ -20,11 +20,18 @@ How a sort plan is computed and executed. Code: `backend/internal/planner` (pure
 The **scope** is the set of playlists the plan may change:
 
 - every playlist you own whose description carries `[Managed by SpotifyPlaylistSorter]`;
-- every owned playlist you selected for **rework** (`reworkPlaylistIds`, chosen on the Playlists page).
+- every owned playlist you selected for **rework** (`reworkPlaylistIds`, chosen on the Playlists page);
+- with `reworkAll`, every playlist you own.
+
+**Kept** playlists (`keepPlaylistIds`) are removed from the scope whatever the other options say, so
+`reworkAll` plus a keep list means "keep only Liked Songs and these playlists": every other owned
+playlist is emptied into the genre playlists and deleted, unless it is adopted as one of them.
 
 The **pool** is the set of distinct tracks being sorted: Liked Songs (unless `includeLikedSongs` is
-false) plus every track of every scope playlist. Including managed playlists' tracks means songs you
-unliked are re-sorted rather than silently left behind.
+false) plus every track of every scope playlist, minus the tracks of kept playlists. Including managed
+playlists' tracks means songs you unliked are re-sorted rather than silently left behind. A kept
+playlist counts as its songs' one playlist: they are not added to a genre playlist, and copies of them
+in scope playlists are removed.
 
 ## Buckets
 

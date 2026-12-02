@@ -30,6 +30,12 @@ interface UIState {
   reworkPlaylistIds: string[];
   toggleRework: (id: string) => void;
   setReworkPlaylistIds: (ids: string[]) => void;
+
+  // Rework every owned playlist except the kept ones.
+  reworkAll: boolean;
+  setReworkAll: (value: boolean) => void;
+  keepPlaylistIds: string[];
+  toggleKeep: (id: string) => void;
 }
 
 export const useUIStore = create<UIState>()(
@@ -58,6 +64,15 @@ export const useUIStore = create<UIState>()(
       reworkPlaylistIds: [],
       toggleRework: (id) => set((s) => ({ reworkPlaylistIds: toggle(s.reworkPlaylistIds, id) })),
       setReworkPlaylistIds: (ids) => set({ reworkPlaylistIds: ids }),
+
+      reworkAll: false,
+      setReworkAll: (value) => set({ reworkAll: value }),
+      keepPlaylistIds: [],
+      toggleKeep: (id) =>
+        set((s) => ({
+          keepPlaylistIds: toggle(s.keepPlaylistIds, id),
+          reworkPlaylistIds: s.reworkPlaylistIds.filter((x) => x !== id),
+        })),
     }),
     { name: 'ui-storage' }
   )
@@ -68,6 +83,8 @@ export function selectPlanOptions(s: UIState): PlanOptions {
     dryRun: s.isDryRun,
     includeLikedSongs: s.includeLikedSongs,
     reworkPlaylistIds: s.reworkPlaylistIds,
+    reworkAll: s.reworkAll,
+    keepPlaylistIds: s.keepPlaylistIds,
     maxPlaylists: s.maxPlaylists,
     minTracksPerPlaylist: s.minTracksPerPlaylist,
     enabledGroups: s.enabledGroups,

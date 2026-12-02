@@ -35,8 +35,13 @@ func (s *SorterService) GeneratePlan(ctx context.Context, client *spotify.Client
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(opts.ReworkPlaylistIDs) > 0 {
-		if err := s.libraryService.LoadPlaylists(ctx, client, snap, opts.ReworkPlaylistIDs); err != nil {
+	load := append(append([]string{}, opts.ReworkPlaylistIDs...), opts.KeepPlaylistIDs...)
+	if opts.ReworkAll {
+		load = append(load, snap.OwnedPlaylistIDs()...)
+	}
+	// Any playlist that fails to load aborts the plan: a missing kept playlist would break the one-playlist-per-song guarantee.
+	if len(load) > 0 {
+		if err := s.libraryService.LoadPlaylists(ctx, client, snap, load); err != nil {
 			return nil, nil, err
 		}
 	}

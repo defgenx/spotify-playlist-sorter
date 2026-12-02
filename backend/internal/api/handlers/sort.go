@@ -43,6 +43,8 @@ type GeneratePlanRequest struct {
 	Refresh              bool     `json:"refresh"`
 	IncludeLikedSongs    *bool    `json:"includeLikedSongs"`
 	ReworkPlaylistIDs    []string `json:"reworkPlaylistIds"`
+	ReworkAll            bool     `json:"reworkAll"`
+	KeepPlaylistIDs      []string `json:"keepPlaylistIds"`
 	MaxPlaylists         int      `json:"maxPlaylists"`
 	MinTracksPerPlaylist int      `json:"minTracksPerPlaylist"`
 	EnabledGroups        []string `json:"enabledGroups"`
@@ -55,6 +57,8 @@ func (r GeneratePlanRequest) options() domain.PlanOptions {
 	opts := domain.PlanOptions{
 		IncludeLikedSongs:    r.IncludeLikedSongs == nil || *r.IncludeLikedSongs,
 		ReworkPlaylistIDs:    r.ReworkPlaylistIDs,
+		ReworkAll:            r.ReworkAll,
+		KeepPlaylistIDs:      r.KeepPlaylistIDs,
 		MaxPlaylists:         max(r.MaxPlaylists, 0),
 		MinTracksPerPlaylist: max(r.MinTracksPerPlaylist, 0),
 		EnabledGroups:        map[string]bool{},

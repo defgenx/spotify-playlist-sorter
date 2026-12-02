@@ -78,6 +78,8 @@ export interface PlanOptions {
   refresh?: boolean;
   includeLikedSongs: boolean;
   reworkPlaylistIds: string[];
+  reworkAll: boolean;
+  keepPlaylistIds: string[];
   maxPlaylists: number;
   minTracksPerPlaylist: number;
   enabledGroups: string[];

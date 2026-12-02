@@ -51,12 +51,13 @@ func Build(in Input, opts domain.PlanOptions) *domain.SortPlan {
 	}
 
 	scope := scopePlaylists(in, opts)
+	keptHome := keptTracks(in, opts)
 	liked := make(map[string]bool, len(in.LikedTracks))
 	for _, t := range in.LikedTracks {
 		liked[t.ID] = true
 	}
 
-	pool := buildPool(in, scope, opts.IncludeLikedSongs)
+	pool := buildPool(in, scope, keptHome, opts.IncludeLikedSongs)
 	plan.TotalPoolTracks = len(pool)
 	for _, t := range pool {
 		if t.PrimaryGenre == "" {
@@ -95,6 +96,27 @@ func Build(in Input, opts domain.PlanOptions) *domain.SortPlan {
 			return t.playlistID
 		}
 		return "new:" + t.key
+	}
+
+	inPool := make(map[string]bool, len(pool))
+	for _, t := range pool {
+		inPool[t.ID] = true
+	}
+	// Scope tracks outside the pool: those living in a kept playlist leave the scope playlist,
+	// anything else (e.g. a track with no metadata) stays put so its playlist is never deleted.
+	for _, p := range scope {
+		seen := map[string]bool{}
+		for _, id := range p.TrackIDs {
+			if inPool[id] || seen[id] {
+				continue
+			}
+			seen[id] = true
+			if home, ok := keptHome[id]; ok {
+				plan.TracksToRemove = append(plan.TracksToRemove, keptMove(in.Tracks[id], id, p, home))
+				continue
+			}
+			want(p.ID, id)
+		}
 	}
 
 	for _, t := range pool {
@@ -189,30 +211,71 @@ func Build(in Input, opts domain.PlanOptions) *domain.SortPlan {
 	return plan
 }
 
-// scopePlaylists returns the owned playlists the plan may modify: managed ones and those selected for rework.
+// scopePlaylists returns the owned playlists the plan may modify: managed ones and those selected
+// for rework, or every owned playlist with ReworkAll. Kept playlists are never in scope.
 func scopePlaylists(in Input, opts domain.PlanOptions) []*domain.Playlist {
-	rework := make(map[string]bool, len(opts.ReworkPlaylistIDs))
-	for _, id := range opts.ReworkPlaylistIDs {
-		rework[id] = true
-	}
+	rework := toSet(opts.ReworkPlaylistIDs)
+	keep := toSet(opts.KeepPlaylistIDs)
 	var scope []*domain.Playlist
 	for i := range in.Playlists {
 		p := &in.Playlists[i]
-		if !p.IsOwnedBy(in.UserID) || !p.TracksLoaded {
+		if !p.IsOwnedBy(in.UserID) || !p.TracksLoaded || keep[p.ID] {
 			continue
 		}
-		if p.ManagedByApp || rework[p.ID] {
+		if opts.ReworkAll || p.ManagedByApp || rework[p.ID] {
 			scope = append(scope, p)
 		}
 	}
 	return scope
 }
 
-func buildPool(in Input, scope []*domain.Playlist, includeLiked bool) []domain.Track {
+// keptTracks maps each track of a kept playlist to the first kept playlist holding it.
+func keptTracks(in Input, opts domain.PlanOptions) map[string]*domain.Playlist {
+	keep := toSet(opts.KeepPlaylistIDs)
+	home := map[string]*domain.Playlist{}
+	for i := range in.Playlists {
+		p := &in.Playlists[i]
+		if !keep[p.ID] {
+			continue
+		}
+		for _, id := range p.TrackIDs {
+			if _, ok := home[id]; !ok {
+				home[id] = p
+			}
+		}
+	}
+	return home
+}
+
+func keptMove(t domain.Track, id string, from, home *domain.Playlist) domain.TrackMove {
+	return domain.TrackMove{
+		TrackID:          id,
+		TrackName:        t.Name,
+		ArtistName:       t.FirstArtistName(),
+		AlbumImage:       t.AlbumImage,
+		Genre:            t.PrimaryGenre,
+		FromPlaylist:     from.ID,
+		FromPlaylistName: from.Name,
+		ToPlaylist:       home.ID,
+		ToPlaylistName:   home.Name,
+		Reason:           fmt.Sprintf("Already in kept playlist %s", home.Name),
+	}
+}
+
+func toSet(ids []string) map[string]bool {
+	m := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		m[id] = true
+	}
+	return m
+}
+
+// buildPool collects the distinct tracks to sort; tracks already in a kept playlist are left out.
+func buildPool(in Input, scope []*domain.Playlist, kept map[string]*domain.Playlist, includeLiked bool) []domain.Track {
 	seen := map[string]bool{}
 	var pool []domain.Track
 	add := func(id string) {
-		if id == "" || seen[id] {
+		if id == "" || seen[id] || kept[id] != nil {
 			return
 		}
 		t, ok := in.Tracks[id]

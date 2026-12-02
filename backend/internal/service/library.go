@@ -141,6 +141,19 @@ func (s *LibraryService) fetchSnapshot(ctx context.Context, client *spotify.Clie
 	return snap, nil
 }
 
+// OwnedPlaylistIDs lists the IDs of every playlist the user owns.
+func (s *Snapshot) OwnedPlaylistIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []string
+	for _, p := range s.playlists {
+		if p.IsOwnedBy(s.userID) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
+}
+
 // LoadPlaylists makes sure the given playlists' tracks and genres are loaded. A playlist that
 // fails to load is skipped and reported in the returned error; the others are still loaded.
 func (s *LibraryService) LoadPlaylists(ctx context.Context, client *spotify.Client, snap *Snapshot, ids []string) error {

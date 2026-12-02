@@ -47,6 +47,7 @@ export function Changes() {
   const [planKey, setPlanKey] = useState('');
   const currentKey = JSON.stringify([
     ui.enabledGroups, ui.disabledPlaylists, ui.maxPlaylists, ui.minTracksPerPlaylist, ui.includeLikedSongs, ui.reworkPlaylistIds,
+    ui.reworkAll, ui.keepPlaylistIds,
   ]);
   const isStale = plan !== null && planKey !== currentKey;
 
@@ -170,9 +171,17 @@ export function Changes() {
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <Toggle checked={ui.includeLikedSongs} onChange={() => ui.setIncludeLikedSongs(!ui.includeLikedSongs)} label="Include Liked Songs" />
+            <div className="flex flex-wrap items-center gap-6">
+              <Toggle checked={ui.includeLikedSongs} onChange={() => ui.setIncludeLikedSongs(!ui.includeLikedSongs)} label="Include Liked Songs" />
+              <Toggle checked={ui.reworkAll} onChange={() => ui.setReworkAll(!ui.reworkAll)} label="Rework all my playlists" />
+            </div>
             <div className="text-sm text-spotify-lightgray">
-              {ui.reworkPlaylistIds.length > 0 ? (
+              {ui.reworkAll ? (
+                <>
+                  <Badge variant="danger">All your playlists in rework</Badge>{' '}
+                  {ui.keepPlaylistIds.length > 0 ? `${ui.keepPlaylistIds.length} kept. ` : 'None kept. '}
+                </>
+              ) : ui.reworkPlaylistIds.length > 0 ? (
                 <>
                   <Badge variant="warning">{ui.reworkPlaylistIds.length} playlists in rework</Badge>{' '}
                 </>

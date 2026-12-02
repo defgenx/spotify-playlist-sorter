@@ -6,6 +6,8 @@ import "time"
 type PlanOptions struct {
 	IncludeLikedSongs    bool            `json:"includeLikedSongs"`
 	ReworkPlaylistIDs    []string        `json:"reworkPlaylistIds"`
+	ReworkAll            bool            `json:"reworkAll"`
+	KeepPlaylistIDs      []string        `json:"keepPlaylistIds"`
 	MaxPlaylists         int             `json:"maxPlaylists"`
 	MinTracksPerPlaylist int             `json:"minTracksPerPlaylist"`
 	EnabledGroups        map[string]bool `json:"enabledGroups"`
